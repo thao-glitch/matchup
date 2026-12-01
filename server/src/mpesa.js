@@ -150,7 +150,12 @@ async function stkPush({ phone, amount, accountRef, description }) {
     // wallet split and the prompt all agree on the same number.
     Amount: shillings,
     PartyA: msisdn,
-    PartyB: cfg.shortcode,
+    // Buy Goods: `BusinessShortCode` is the store / head-office number used at
+    // Go Live (it also builds the password), while `PartyB` is the till that
+    // actually receives the money. They are the same number on many individual
+    // tills — hence the fallback — but when Safaricom gave you two numbers,
+    // sending the store number as PartyB is refused.
+    PartyB: cfg.shortcodeType === 'till' ? cfg.tillNumber || cfg.shortcode : cfg.shortcode,
     PhoneNumber: msisdn,
     CallBackURL: cfg.callbackUrl,
     AccountReference: String(accountRef || 'Matchup').slice(0, 12),
@@ -280,7 +285,12 @@ async function testConnection({ phone } = {}) {
     'shortcode',
     Boolean(cfg.shortcode),
     cfg.shortcode
-      ? `Shortcode ${cfg.shortcode} is set (${cfg.shortcodeType === 'till' ? 'Buy Goods till' : 'Paybill'}).`
+      ? `Shortcode ${cfg.shortcode} is set (${cfg.shortcodeType === 'till' ? 'Buy Goods till' : 'Paybill'})` +
+        (cfg.shortcodeType === 'till'
+          ? cfg.tillNumber
+            ? ` — money collects on till ${cfg.tillNumber}.`
+            : ' — PartyB falls back to the shortcode; add the till number if Safaricom gave you a different one.'
+          : '.')
       : 'No shortcode. STK push bills against a Paybill or Till number — Safaricom ' +
         'rejects the request without one. Register a Paybill and tell Safaricom to ' +
         'settle it to your M-PESA number: that is what makes your number the one ' +

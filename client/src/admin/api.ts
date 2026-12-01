@@ -371,6 +371,9 @@ export interface MpesaSettings {
   /** `'till'` bills a Buy Goods till (`CustomerBuyGoodsOnline`); `'paybill'`
    *  is the default rail and what a Lipa na M-PESA Paybill expects. */
   shortcodeType: 'paybill' | 'till';
+  /** Buy Goods only: the till that receives the money (`PartyB`). Empty means
+   *  "same as the shortcode", which is correct for many individual tills. */
+  tillNumber: string;
   passkey: string;
   baseUrl: string;
   callbackUrl: string;

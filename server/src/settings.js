@@ -94,6 +94,18 @@ const DEFAULTS = {
      * this is a choice the owner makes once, next to the shortcode itself.
      */
     shortcodeType: 'paybill',
+    /**
+     * Buy Goods only — the till that actually receives the money (`PartyB`).
+     *
+     * At Go Live Safaricom asks for the **store / head-office** number, and
+     * that is the `shortcode` above (it also builds the STK password). The
+     * till the buyer's money lands on is a different number in the general
+     * case; when the two are the same (common for an individual till) the
+     * field is simply empty and `stkPush()` falls back to the shortcode.
+     * Sending the store number as `PartyB` on a real till setup is rejected
+     * by Safaricom, so this is stored separately rather than assumed.
+     */
+    tillNumber: '',
     passkey: '',
     baseUrl: 'https://sandbox.safaricom.co.ke',
     callbackUrl: '',
@@ -214,6 +226,7 @@ function sanitizeMpesa(raw, current) {
     // Anything but `till` means Paybill — a stored document predating this
     // field loads as the paybill behaviour it always had.
     shortcodeType: (src.shortcodeType ?? base.shortcodeType) === 'till' ? 'till' : 'paybill',
+    tillNumber: (pick('tillNumber', 24) || '').replace(/[^A-Za-z0-9]/g, ''),
     passkey: pick('passkey', 200),
     baseUrl: normalizeBaseUrl(cleanText(src.baseUrl ?? base.baseUrl, 120) || DEFAULTS.mpesa.baseUrl),
     callbackUrl: cleanText(src.callbackUrl ?? base.callbackUrl, 240),

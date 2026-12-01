@@ -116,7 +116,9 @@ purchases and room entry alike:
    unique-indexed, so a callback arriving in the same millisecond still finds
    its row.
 2. **Their phone prompts for the PIN.** They confirm, and Safaricom POSTs to
-   `POST /api/mpesa/callback`.
+   `POST /api/payments/notify` (the legacy `/api/mpesa/callback` still works
+   for an already-configured deployment, but Safaricom refuses to *accept* a
+   new callback URL containing `mpesa`).
 3. **`settle()` flips `pending → paid`.** That UPDATE carries a
    `WHERE status = 'pending'`, so the callback, a status poll and a manual
    dashboard click can all race it and exactly one of them wins — nobody is
@@ -148,16 +150,19 @@ name on the button, and the wording shown under it.
 | Setting | Example | What it does |
 | --- | --- | --- |
 | **Consumer key / secret** | from the Daraja portal | Fetch the OAuth token. Masked on read; saving without retyping keeps the stored value |
-| **Shortcode** | your Paybill or till number | The `BusinessShortCode` every push bills against |
+| **Shortcode** | your Paybill number, or the **store / head-office** number used at Go Live for a till | The `BusinessShortCode` every push bills against — and what signs the password |
 | **Shortcode type** | `Paybill` or `Buy Goods till` | Picks `CustomerPayBillOnline` vs `CustomerBuyGoodsOnline`. Must match the shortcode you entered, or Safaricom rejects every prompt |
+| **Till number (PartyB)** | the till that receives the money — till type only | Empty means "same as the shortcode", which is right for many individual tills. Fill it only when Go Live used a different store number |
 | **Passkey** | the Lipa na M-PESA Online passkey | Signs the request. This is *not* your account password |
 | **Base URL** | `https://api.safaricom.co.ke` | `https://sandbox.safaricom.co.ke` while testing |
-| **Callback URL** | `https://<your-host>/api/mpesa/callback` | Must be public **https** — Safaricom refuses plain http and cannot reach localhost |
+| **Callback URL** | `https://<your-host>/api/payments/notify` | Must be public **https** — Safaricom refuses plain http, cannot reach localhost, and silently rejects any URL containing `mpesa`, `safaricom`, `query`, `sql` or `exec` |
 
 **Callback URL is the field people get wrong.** Safaricom has to be able to
-reach it from the public internet. If your app is behind a tunnel, put the
-tunnel's https URL there. Without a reachable callback, verification falls
-back to polling, which works but is slower.
+reach it from the public internet, and it refuses any URL containing `mpesa`,
+`safaricom`, `query`, `sql` or `exec` in any casing — which is why the path is
+`/api/payments/notify`, not `/api/mpesa/callback`. If your app is behind a
+tunnel, put the tunnel's https URL there. Without a reachable callback,
+verification falls back to polling, which works but is slower.
 
 ---
 

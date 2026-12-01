@@ -47,10 +47,12 @@ Settings docs (all edited through `PUT /api/admin/settings`):
   "enabled": false,
   "consumerKey": "",              // Daraja — masked as "••••" on read
   "consumerSecret": "",           // masked
-  "shortcode": "",                // your Paybill — required, e.g. 174379 (sandbox)
+  "shortcode": "",                // Paybill, or the store/HO number used at Go Live for a till — required, e.g. 174379 (sandbox)
+  "shortcodeType": "paybill",     // "paybill" | "till" — picks CustomerPayBillOnline vs CustomerBuyGoodsOnline
+  "tillNumber": "",               // till type only: the till that receives money (PartyB); empty = same as shortcode
   "passkey": "",                  // masked — the Lipa na M-PESA Online passkey
   "baseUrl": "https://sandbox.safaricom.co.ke",
-  "callbackUrl": "",              // https://<host>/api/mpesa/callback
+  "callbackUrl": "",              // https://<host>/api/payments/notify (no "mpesa" — Safaricom refuses it)
   "description": "Matchup"
 }
 ```

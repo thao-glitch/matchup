@@ -824,7 +824,7 @@ app.get('/api/charges/:id', readLimiter, async (req, res) => {
 });
 
 /**
- * POST /api/mpesa/callback — Daraja's result notification.
+ * Daraja's result notification.
  *
  * Public on purpose (Safaricom cannot send a bearer token), so it validates
  * by `CheckoutRequestID` alone: an unknown id is ACKed rather than retried
@@ -832,7 +832,9 @@ app.get('/api/charges/:id', readLimiter, async (req, res) => {
  * decides who credits the wallet — this endpoint, a status poll, or the
  * owner approving manually — exactly once).
  */
-app.post('/api/mpesa/callback', express.json({ limit: '64kb' }), async (req, res) => {
+const mpesaBody = express.json({ limit: '64kb' });
+
+async function handleMpesaCallback(req, res) {
   const parsed = mpesa.parseCallback(req.body);
   if (!parsed) return res.status(200).json(mpesa.NACK);
   try {
@@ -866,7 +868,17 @@ app.post('/api/mpesa/callback', express.json({ limit: '64kb' }), async (req, res
     // 200 anyway: Daraja retries on non-2xx, and a retried settle is safe.
     return res.status(200).json(mpesa.ACK);
   }
-});
+}
+
+// Legacy path — an already-configured CallBackURL keeps working.
+app.post('/api/mpesa/callback', mpesaBody, handleMpesaCallback);
+
+// Neutral alias, and the one to configure. Safaricom refuses callback URLs
+// that contain "mpesa", "safaricom", "query", "sql" or "exec" in any casing,
+// so the legacy path above fails as a fresh `CallBackURL` ("Bad Request -
+// Invalid CallBackURL") even though the handler itself is perfect. Same
+// handler, no banned word.
+app.post('/api/payments/notify', mpesaBody, handleMpesaCallback);
 
 // ── Wallet + rooms (public read) ─────────────────────────────────────────────
 

@@ -82,6 +82,7 @@ interface MpesaForm {
   consumerSecret: string;
   shortcode: string;
   shortcodeType: 'paybill' | 'till';
+  tillNumber: string;
   passkey: string;
   baseUrl: string;
   callbackUrl: string;
@@ -540,7 +541,7 @@ export default function SettingsTab() {
 
       <Panel
         title="M-PESA (Daraja)"
-        hint="Every payment on the platform is an STK push: the buyer's phone prompts for the PIN and the callback settles the charge. Callback URL must be the public https://<host>/api/mpesa/callback. Secrets arrive masked and are kept when saved untouched."
+        hint="Every payment on the platform is an STK push: the buyer's phone prompts for the PIN and the callback settles the charge. Callback URL must be the public https://<host>/api/payments/notify — not the legacy /api/mpesa/callback, because Safaricom refuses URLs containing “mpesa”. Secrets arrive masked and are kept when saved untouched."
       >
         <div className="mt-3">
           <Toggle
@@ -575,11 +576,13 @@ export default function SettingsTab() {
           <Field
             label="Shortcode"
             hint={
-              mpesaForm.shortcode
-                ? 'Bills the buyer; settle its balance to your own M-PESA number on Safaricom’s side.'
-                : 'Required — Safaricom rejects an STK push without one. Register a Paybill and tell ' +
-                  'Safaricom to settle it to your M-PESA number: that is what makes your number the ' +
-                  'one that receives the cash. The sandbox uses 174379.'
+              mpesaForm.shortcodeType === 'till'
+                ? 'At Go Live Safaricom asked for the store / head-office number — paste that here, not the till number. It is also what signs every prompt. The sandbox uses 174379.'
+                : mpesaForm.shortcode
+                  ? 'Bills the buyer; settle its balance to your own M-PESA number on Safaricom’s side.'
+                  : 'Required — Safaricom rejects an STK push without one. Register a Paybill and tell ' +
+                    'Safaricom to settle it to your M-PESA number: that is what makes your number the ' +
+                    'one that receives the cash. The sandbox uses 174379.'
             }
           >
             <input
@@ -612,6 +615,21 @@ export default function SettingsTab() {
             </select>
           </Field>
 
+          {mpesaForm.shortcodeType === 'till' && (
+            <Field
+              label="Till number (PartyB)"
+              hint="The till that actually receives the money. Leave empty when it is the same number as the shortcode — the common case for an individual till. If Go Live used a different store number, that goes in Shortcode and the till goes here."
+            >
+              <input
+                className="field font-mono"
+                inputMode="numeric"
+                placeholder="same as shortcode"
+                value={mpesaForm.tillNumber}
+                onChange={(event) => setMpesa('tillNumber', event.target.value)}
+              />
+            </Field>
+          )}
+
           <Field label="Passkey" hint="The Lipa na M-PESA Online passkey — issued with the shortcode, not your account password.">
             <input
               className="field font-mono"
@@ -630,10 +648,13 @@ export default function SettingsTab() {
             />
           </Field>
 
-          <Field label="Callback URL" hint="Must be the public https://<host>/api/mpesa/callback — Safaricom cannot reach localhost.">
+          <Field
+            label="Callback URL"
+            hint="Use https://<host>/api/payments/notify — Safaricom silently refuses any callback URL containing “mpesa”, “safaricom”, “query”, “sql” or “exec” in any casing. Must be public https; localhost never works."
+          >
             <input
               className="field font-mono"
-              placeholder="https://matchup.example.com/api/mpesa/callback"
+              placeholder="https://matchup-mu.vercel.app/api/payments/notify"
               value={mpesaForm.callbackUrl}
               onChange={(event) => setMpesa('callbackUrl', event.target.value)}
             />
@@ -815,6 +836,7 @@ function toMpesaForm(mpesa: MpesaSettings): MpesaForm {
     consumerSecret: mpesa.consumerSecret,
     shortcode: mpesa.shortcode,
     shortcodeType: mpesa.shortcodeType,
+    tillNumber: mpesa.tillNumber,
     passkey: mpesa.passkey,
     baseUrl: mpesa.baseUrl,
     callbackUrl: mpesa.callbackUrl,
@@ -870,6 +892,8 @@ function diffMpesa(form: MpesaForm, remote: MpesaSettings): Partial<MpesaSetting
   const shortcode = form.shortcode.trim();
   if (shortcode !== remote.shortcode) out.shortcode = shortcode;
   if (form.shortcodeType !== remote.shortcodeType) out.shortcodeType = form.shortcodeType;
+  const tillNumber = form.tillNumber.trim();
+  if (tillNumber !== remote.tillNumber) out.tillNumber = tillNumber;
   const passkey = form.passkey.trim();
   if (passkey !== remote.passkey) out.passkey = passkey;
   const baseUrl = form.baseUrl.trim();
