@@ -14,6 +14,7 @@ import type { Creator, PayTarget, Post } from '../types/social';
 import {
   SocialError,
   cancelCreatorSubscription,
+  createBooking,
   followCreator,
   formatKes,
   getCreator,
@@ -81,6 +82,8 @@ export default function CreatorPage({
   const [error, setError] = useState<ErrState | null>(null);
   const [busy, setBusy] = useState(false);
   const [payTarget, setPayTarget] = useState<PayTarget | null>(null);
+  const [bookingNote, setBookingNote] = useState('');
+  const [bookingBusy, setBookingBusy] = useState(false);
 
   const load = () => {
     if (!Number.isFinite(id) || id <= 0) {
@@ -184,6 +187,32 @@ export default function CreatorPage({
       title: `Subscribe to @${creator.username}`,
       periodDays: creator.subscription.periodDays,
     });
+  }
+
+  /** Create the pending order, then hand it to the same M-PESA sheet. */
+  async function startBooking() {
+    if (!creator || bookingBusy) return;
+    if (!requireAuth('Sign in to book a 1:1.')) return;
+    setBookingBusy(true);
+    setError(null);
+    try {
+      const { booking } = await createBooking({
+        sellerId: creator.id,
+        note: bookingNote.trim(),
+      });
+      setBookingNote('');
+      setPayTarget({
+        purpose: 'booking',
+        refId: booking.id,
+        amount: booking.price,
+        currency: booking.currency,
+        title: `1:1 with @${creator.username}`,
+      });
+    } catch (err) {
+      setError(toError(err));
+    } finally {
+      setBookingBusy(false);
+    }
   }
 
   if (loading) {
@@ -359,6 +388,42 @@ export default function CreatorPage({
         </div>
       </section>
 
+      {/* ── Paid 1:1 booking ────────────────────────────────────────────── */}
+      {creator.booking?.enabled && !isSelf && !creator.banned && (
+        <section className="card space-y-3 p-5">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <p className="label">Book a 1:1</p>
+              <p className="mt-1 text-sm leading-relaxed text-ink">
+                {creator.booking.blurb || `Meet @${creator.username} one-to-one.`}
+              </p>
+              <p className="mt-1 text-[11px] text-muted">
+                Pay first; the contact detail and a private room unlock immediately after.
+              </p>
+            </div>
+            <span className="rounded-full bg-accent/15 px-3 py-1.5 text-sm font-bold text-accent">
+              {formatKes(creator.booking.price)}
+            </span>
+          </div>
+          <input
+            className="field"
+            maxLength={200}
+            placeholder="Add a note — when, where, what you have in mind (optional)"
+            value={bookingNote}
+            onChange={(event) => setBookingNote(event.target.value)}
+          />
+          <button
+            type="button"
+            className="btn btn-primary w-full sm:w-auto"
+            onClick={() => void startBooking()}
+            disabled={bookingBusy}
+          >
+            {bookingBusy && <SpinnerIcon className="h-4 w-4" />}
+            Book for {formatKes(creator.booking.price)}
+          </button>
+        </section>
+      )}
+
       {/* ── Posts ───────────────────────────────────────────────────────── */}
       <section>
         <div className="flex items-baseline justify-between gap-2">
@@ -431,7 +496,12 @@ export default function CreatorPage({
           account={account}
           onRequireAuth={() => requireAuth('Sign in to subscribe.')}
           onPaid={() => {
+            const purpose = payTarget?.purpose;
             setPayTarget(null);
+            if (purpose === 'booking') {
+              navigate('/bookings');
+              return;
+            }
             const card = getCreator(creator.id);
             const feed = listPosts({ creatorId: creator.id, size: 20, adult: adultOk });
             void Promise.all([card, feed]).then(([c, f]) => {

@@ -471,6 +471,92 @@ const SCHEMA_ROOMS = `
 `;
 
 /**
+ * Friend circles ("groups of friends").
+ *
+ * A circle is private: its feed and its live rooms are visible only to
+ * members. `invite_code` is the shareable way in — the owner sends it, the
+ * friend redeems it with one request. Ownership is a single account; members
+ * are a flat list (no nested roles beyond owner/member).
+ */
+const SCHEMA_CIRCLES = `
+  CREATE TABLE IF NOT EXISTS circles (
+    id              INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    name            VARCHAR(60)  NOT NULL,
+    description     VARCHAR(200) NOT NULL DEFAULT '',
+    owner_account_id INT UNSIGNED NOT NULL,
+    owner_username  VARCHAR(24)  NOT NULL,
+    invite_code     VARCHAR(16)  NOT NULL,
+    created_at      TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_circles_invite (invite_code),
+    KEY idx_circles_owner (owner_account_id, created_at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+`;
+
+const SCHEMA_CIRCLE_MEMBERS = `
+  CREATE TABLE IF NOT EXISTS circle_members (
+    circle_id  INT UNSIGNED NOT NULL,
+    account_id INT UNSIGNED NOT NULL,
+    username   VARCHAR(24)  NOT NULL,
+    role       VARCHAR(10)  NOT NULL DEFAULT 'member',
+    joined_at  TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (circle_id, account_id),
+    KEY idx_circle_members_account (account_id, joined_at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+`;
+
+/**
+ * A user's paid 1:1 offer — the price they set for their own time, the pitch,
+ * and the contact they are willing to share once someone has paid.
+ *
+ * `contact` is deliberately never returned on the public creator card; only a
+ * paid booking reveals it to the buyer (and the seller sees the buyer's
+ * M-PESA number from the charge).
+ */
+const SCHEMA_BOOKING_OFFERS = `
+  CREATE TABLE IF NOT EXISTS booking_offers (
+    account_id INT UNSIGNED   NOT NULL,
+    enabled    TINYINT(1)     NOT NULL DEFAULT 0,
+    price      DECIMAL(10,2)  NOT NULL DEFAULT 0,
+    currency   CHAR(3)        NOT NULL DEFAULT 'KES',
+    blurb      VARCHAR(200)   NOT NULL DEFAULT '',
+    contact    VARCHAR(120)   NOT NULL DEFAULT '',
+    updated_at TIMESTAMP      NOT NULL DEFAULT CURRENT_TIMESTAMP
+                 ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (account_id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+`;
+
+/**
+ * One paid 1:1 order. The row is created `pending`, the STK charge points at
+ * it (`purpose = 'booking'`), and settlement flips it to `paid`, creates a
+ * two-person room and credits the seller. The booking row is the durable
+ * record of the arrangement; the charge row is the receipt.
+ */
+const SCHEMA_BOOKINGS = `
+  CREATE TABLE IF NOT EXISTS bookings (
+    id                INT UNSIGNED   NOT NULL AUTO_INCREMENT,
+    seller_account_id INT UNSIGNED   NOT NULL,
+    seller_username   VARCHAR(24)    NOT NULL,
+    buyer_account_id  INT UNSIGNED   NOT NULL,
+    buyer_username    VARCHAR(24)    NOT NULL,
+    price             DECIMAL(10,2)  NOT NULL DEFAULT 0,
+    currency          CHAR(3)        NOT NULL DEFAULT 'KES',
+    note              VARCHAR(200)   NOT NULL DEFAULT '',
+    status            VARCHAR(12)    NOT NULL DEFAULT 'pending',
+    charge_id         INT UNSIGNED   NULL DEFAULT NULL,
+    room_slug         VARCHAR(24)    NULL DEFAULT NULL,
+    created_at        TIMESTAMP      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    paid_at           DATETIME       NULL DEFAULT NULL,
+    completed_at      DATETIME       NULL DEFAULT NULL,
+    PRIMARY KEY (id),
+    KEY idx_bookings_seller (seller_account_id, created_at),
+    KEY idx_bookings_buyer (buyer_account_id, created_at),
+    KEY idx_bookings_status (status, created_at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+`;
+
+/**
  * Columns added to the pre-existing `accounts` table.
  *
  * Written as information_schema checks instead of `ADD COLUMN IF NOT EXISTS`
@@ -725,6 +811,10 @@ async function applySchema() {
   await pool.query(SCHEMA_WALLETS);
   await pool.query(SCHEMA_WALLET_ENTRIES);
   await pool.query(SCHEMA_ROOMS);
+  await pool.query(SCHEMA_CIRCLES);
+  await pool.query(SCHEMA_CIRCLE_MEMBERS);
+  await pool.query(SCHEMA_BOOKING_OFFERS);
+  await pool.query(SCHEMA_BOOKINGS);
   await pool.query(SCHEMA_FOLLOWS);
   await pool.query(SCHEMA_CREATOR_SUBS);
   await pool.query(SCHEMA_SUBSCRIPTIONS);
@@ -733,9 +823,13 @@ async function applySchema() {
   await pool.query(SCHEMA_MEDIA_BLOBS);
   await ensureAccountColumns();
   await ensurePostColumns();
+  await ensureRoomColumns();
   await ensureChargeColumns();
   // Existing databases predate these cleanup indexes.
   await ensureIndex('posts', 'idx_posts_media', 'media_key');
+  await ensureIndex('posts', 'idx_posts_circle', 'circle_id, id');
+  await ensureIndex('rooms', 'idx_rooms_circle', 'circle_id, status');
+  await ensureIndex('rooms', 'idx_rooms_booking', 'booking_id');
   await ensureIndex('media_blobs', 'idx_media_created', 'created_at');
   // One Google identity can never fan out into two accounts.
   await ensureIndex('accounts', 'uq_accounts_google', 'google_sub', { unique: true });
@@ -770,8 +864,18 @@ async function ensureColumns(table, columns) {
 const ensureAccountColumns = () => ensureColumns('accounts', ACCOUNT_COLUMNS);
 const POST_COLUMNS = [
   ['access_minutes', 'INT UNSIGNED NULL DEFAULT NULL'],
+  // Non-null means the post lives inside a friend circle and never appears in
+  // the public feed.
+  ['circle_id', 'INT UNSIGNED NULL DEFAULT NULL'],
 ];
 const ensurePostColumns = () => ensureColumns('posts', POST_COLUMNS);
+const ROOM_COLUMNS = [
+  // Circle live rooms and paid 1:1 booking rooms are reachable only through
+  // their membership/booking gate, never the public Live list.
+  ['circle_id', 'INT UNSIGNED NULL DEFAULT NULL'],
+  ['booking_id', 'INT UNSIGNED NULL DEFAULT NULL'],
+];
+const ensureRoomColumns = () => ensureColumns('rooms', ROOM_COLUMNS);
 const ensureChargeColumns = () => ensureColumns('charges', CHARGE_COLUMNS);
 
 /** Add a missing index once; `CREATE INDEX IF NOT EXISTS` is not portable. */

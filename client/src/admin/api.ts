@@ -346,6 +346,8 @@ export interface CommerceSettings {
   enabled: boolean;
   social: boolean;
   groups: boolean;
+  circles: boolean;
+  bookings: boolean;
   adult: boolean;
   commissionRate: number;
   minPrice: number;

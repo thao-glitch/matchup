@@ -27,6 +27,8 @@ export interface CreateRoomInput {
   isAdult: boolean;
   max: number;
   kind: 'group' | 'conference';
+  /** When set, the room lives inside a private friend circle. */
+  circleId?: number;
 }
 
 /** Hold the socket this long after an error so the second message lands. */

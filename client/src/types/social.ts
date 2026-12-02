@@ -28,6 +28,8 @@ export interface Post {
   creatorSubscription?: CreatorSubscriptionOffer;
   type: 'image' | 'video' | 'link' | 'text';
   caption: string;
+  /** Non-null when the post belongs to a private friend circle. */
+  circleId?: number | null;
   /** `/api/posts/<id>/media` when the viewer may see it, otherwise null. */
   mediaUrl: string | null;
   linkUrl: string | null;
@@ -66,7 +68,7 @@ export interface Paged<T> {
 /** One STK push — `pending` → the phone has the prompt up; poll until it moves. */
 export interface Charge {
   id: number;
-  purpose: 'post' | 'room' | 'premium' | 'sub';
+  purpose: 'post' | 'room' | 'premium' | 'sub' | 'booking';
   refId: number;
   amount: number;
   currency: string;
@@ -119,6 +121,10 @@ export interface Room {
   maxParticipants: number;
   status: 'live' | 'ended';
   participants: number;
+  /** Set for friend-circle rooms; null for public rooms. */
+  circleId?: number | null;
+  /** Set for a paid 1:1 booking room; null otherwise. */
+  bookingId?: number | null;
   createdAt: string;
 }
 
@@ -142,6 +148,8 @@ export interface CommerceConfig {
   enabled: boolean;
   social: boolean;
   groups: boolean;
+  circles: boolean;
+  bookings: boolean;
   adult: boolean;
   /** The house cut on every sale, in percent (0–50). */
   commissionRate: number;
@@ -158,7 +166,7 @@ export interface CommerceConfig {
 
 /** Payment inputs shared by the pay sheet for posts, rooms and subscriptions. */
 export interface PayTarget {
-  purpose: 'post' | 'room' | 'sub';
+  purpose: 'post' | 'room' | 'sub' | 'booking';
   refId: number;
   amount: number;
   currency: string;
@@ -206,10 +214,72 @@ export interface Creator {
   posts: number;
   subscribers: number;
   subscription: CreatorSubscriptionOffer;
+  /** The creator's paid 1:1 offer (contact is revealed only after payment). */
+  booking?: BookingOffer;
   viewer: {
     isSelf: boolean;
     following: boolean;
     subscribed: boolean;
     subscription: Subscription | null;
   };
+}
+
+/** A private friend circle. */
+export interface Circle {
+  id: number;
+  name: string;
+  description: string;
+  ownerId: number;
+  ownerName: string;
+  inviteCode: string;
+  members: number;
+  /** Present on `GET /api/circles` (my list). */
+  myRole?: 'owner' | 'member';
+  createdAt: string;
+}
+
+export interface CircleMember {
+  accountId: number;
+  username: string;
+  role: 'owner' | 'member';
+  joinedAt: string;
+}
+
+export interface CircleDetail {
+  circle: Circle;
+  members: CircleMember[];
+  viewer: { isOwner: boolean };
+}
+
+/** The seller's own 1:1 offer. `contact` is private until a booking is paid. */
+export interface BookingOffer {
+  enabled: boolean;
+  price: number;
+  currency: string;
+  blurb: string;
+  contact: string;
+}
+
+/** One paid 1:1 order. */
+export interface Booking {
+  id: number;
+  sellerId: number;
+  sellerName: string;
+  buyerId: number;
+  buyerName: string;
+  price: number;
+  currency: string;
+  note: string;
+  status: 'pending' | 'paid' | 'completed' | 'cancelled';
+  chargeId: number | null;
+  roomSlug: string | null;
+  /** Revealed only to the two participants after payment. */
+  sellerContact: string | null;
+  buyerPhone: string | null;
+  chargeStatus: string | null;
+  /** Present on `GET /api/bookings` (which side this viewer is on). */
+  role: 'seller' | 'buyer';
+  createdAt: string;
+  paidAt: string | null;
+  completedAt: string | null;
 }

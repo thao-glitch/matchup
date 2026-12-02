@@ -75,6 +75,8 @@ export const DEFAULT_CONFIG: PublicConfig = {
     enabled: true,
     social: true,
     groups: true,
+    circles: true,
+    bookings: true,
     adult: true,
     commissionRate: 15,
     minPrice: 5,

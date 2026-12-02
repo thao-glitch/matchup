@@ -12,7 +12,12 @@
  * converge on the same row, so the UI only ever watches that one status.
  */
 import type {
+  Booking,
+  BookingOffer,
   Charge,
+  Circle,
+  CircleDetail,
+  CircleMember,
   Comment,
   Creator,
   CreatorSubscriptionOffer,
@@ -127,6 +132,8 @@ export interface NewPost {
   linkUrl?: string;
   /** Timed access for paid posts — minutes, clamped server-side to 1…1440. */
   accessMinutes?: number;
+  /** Post into a private friend circle instead of the public feed. */
+  circleId?: number;
 }
 
 export function createPost(input: NewPost): Promise<{ post: Post }> {
@@ -275,11 +282,116 @@ export function saveMyCreatorSubscription(input: {
   });
 }
 
+// ── Friend circles ───────────────────────────────────────────────────────────
+
+export function listCircles(): Promise<{ items: Circle[] }> {
+  return request<{ items: Circle[] }>('/circles');
+}
+
+export function createCircle(input: {
+  name: string;
+  description?: string;
+}): Promise<{ circle: Circle }> {
+  return request<{ circle: Circle }>('/circles', { method: 'POST', body: input });
+}
+
+export function getCircle(id: number): Promise<CircleDetail> {
+  return request<CircleDetail>(`/circles/${id}`);
+}
+
+export function joinCircle(code: string): Promise<{ circle: Circle; joined: boolean }> {
+  return request<{ circle: Circle; joined: boolean }>('/circles/join', {
+    method: 'POST',
+    body: { code },
+  });
+}
+
+export function addCircleMember(
+  id: number,
+  username: string,
+): Promise<{ circle: Circle; members: CircleMember[] }> {
+  return request<{ circle: Circle; members: CircleMember[] }>(`/circles/${id}/members`, {
+    method: 'POST',
+    body: { username },
+  });
+}
+
+export function removeCircleMember(
+  id: number,
+  accountId: number,
+): Promise<{ circle: Circle; members: CircleMember[] }> {
+  return request<{ circle: Circle; members: CircleMember[] }>(
+    `/circles/${id}/members/${accountId}`,
+    { method: 'DELETE' },
+  );
+}
+
+export function listCirclePosts(
+  id: number,
+  query: { page?: number; size?: number; adult?: boolean } = {},
+): Promise<Paged<Post>> {
+  const params = new URLSearchParams();
+  if (query.page && query.page > 1) params.set('page', String(query.page));
+  if (query.size) params.set('size', String(query.size));
+  if (query.adult) params.set('adult', '1');
+  const qs = params.toString();
+  return request<Paged<Post>>(`/circles/${id}/posts${qs ? `?${qs}` : ''}`);
+}
+
+export function listCircleRooms(id: number): Promise<{ items: Room[] }> {
+  return request<{ items: Room[] }>(`/circles/${id}/rooms`);
+}
+
+// ── Paid 1:1 bookings ────────────────────────────────────────────────────────
+
+export function getMyBookingOffer(): Promise<{ offer: BookingOffer }> {
+  return request<{ offer: BookingOffer }>('/me/booking');
+}
+
+export function saveMyBookingOffer(input: {
+  enabled: boolean;
+  price: number;
+  blurb: string;
+  contact: string;
+}): Promise<{ offer: BookingOffer }> {
+  return request<{ offer: BookingOffer }>('/me/booking', { method: 'PUT', body: input });
+}
+
+export function createBooking(input: {
+  sellerId: number;
+  note?: string;
+}): Promise<{ booking: Booking }> {
+  return request<{ booking: Booking }>('/bookings', { method: 'POST', body: input });
+}
+
+export function listBookings(
+  query: { role?: 'all' | 'buyer' | 'seller'; page?: number; size?: number } = {},
+): Promise<Paged<Booking>> {
+  const params = new URLSearchParams();
+  if (query.role && query.role !== 'all') params.set('role', query.role);
+  if (query.page && query.page > 1) params.set('page', String(query.page));
+  if (query.size) params.set('size', String(query.size));
+  const qs = params.toString();
+  return request<Paged<Booking>>(`/bookings${qs ? `?${qs}` : ''}`);
+}
+
+export function getBooking(id: number): Promise<{ booking: Booking }> {
+  return request<{ booking: Booking }>(`/bookings/${id}`);
+}
+
+export function completeBooking(id: number): Promise<{ booking: Booking }> {
+  return request<{ booking: Booking }>(`/bookings/${id}/complete`, { method: 'POST' });
+}
+
+export function cancelBooking(id: number): Promise<{ booking: Booking }> {
+  return request<{ booking: Booking }>(`/bookings/${id}/cancel`, { method: 'POST' });
+}
+
 // ── Charges (M-PESA) ─────────────────────────────────────────────────────────
 
 /** Open a payment request; in `stk` mode the phone prompts for the PIN now. */
 export function createCharge(input: {
-  purpose: 'post' | 'room' | 'sub';
+  purpose: 'post' | 'room' | 'sub' | 'booking';
   refId: number;
   phone: string;
 }): Promise<{ charge: Charge }> {

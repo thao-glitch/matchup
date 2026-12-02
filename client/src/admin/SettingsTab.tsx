@@ -55,6 +55,8 @@ interface CommerceForm {
   enabled: boolean;
   social: boolean;
   groups: boolean;
+  circles: boolean;
+  bookings: boolean;
   adult: boolean;
   commissionRate: string;
   minPrice: string;
@@ -454,6 +456,18 @@ export default function SettingsTab() {
             onChange={(next) => setCommerce('groups', next)}
             label="Paid group calls"
             hint="Group calls and conferences can charge entry."
+          />
+          <Toggle
+            checked={commerceForm.circles}
+            onChange={(next) => setCommerce('circles', next)}
+            label="Friend circles"
+            hint="Private friend groups with their own feed and live rooms."
+          />
+          <Toggle
+            checked={commerceForm.bookings}
+            onChange={(next) => setCommerce('bookings', next)}
+            label="Paid 1:1 bookings"
+            hint="Creators can sell a one-to-one meet-up with a timed private room."
           />
           <Toggle
             checked={commerceForm.adult}
@@ -860,6 +874,8 @@ function toCommerceForm(commerce: CommerceSettings): CommerceForm {
     enabled: commerce.enabled,
     social: commerce.social,
     groups: commerce.groups,
+    circles: commerce.circles,
+    bookings: commerce.bookings,
     adult: commerce.adult,
     commissionRate: String(commerce.commissionRate),
     minPrice: String(commerce.minPrice),
@@ -895,6 +911,8 @@ function diffCommerce(form: CommerceForm, remote: CommerceSettings): Partial<Com
   if (form.enabled !== remote.enabled) out.enabled = form.enabled;
   if (form.social !== remote.social) out.social = form.social;
   if (form.groups !== remote.groups) out.groups = form.groups;
+  if (form.circles !== remote.circles) out.circles = form.circles;
+  if (form.bookings !== remote.bookings) out.bookings = form.bookings;
   if (form.adult !== remote.adult) out.adult = form.adult;
 
   const currency = form.currency.trim().toUpperCase();

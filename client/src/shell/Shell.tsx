@@ -29,11 +29,13 @@ import Avatar from '../components/Avatar';
 import {
   AlertIcon,
   CamIcon,
+  ChatIcon,
   CompassIcon,
   HomeIcon,
   PlusIcon,
   SettingsIcon,
   UserIcon,
+  UsersIcon,
   VideoIcon,
   WalletIcon,
 } from '../components/icons';
@@ -47,6 +49,9 @@ import RoomPage from '../pages/RoomPage';
 import WalletPage from '../pages/WalletPage';
 import ProfilePage from '../pages/ProfilePage';
 import CreatorPage from '../pages/CreatorPage';
+import CirclesPage from '../pages/CirclesPage';
+import CirclePage from '../pages/CirclePage';
+import BookingsPage from '../pages/BookingsPage';
 import SettingsPage from '../pages/SettingsPage';
 import MatchPage from '../pages/MatchPage';
 
@@ -156,6 +161,12 @@ export default function Shell() {
     content = <PostDetailPage {...withParams(params)} />;
   } else if ((params = matchRoute(path, '/creator/:id'))) {
     content = <CreatorPage {...withParams(params)} />;
+  } else if ((params = matchRoute(path, '/circle/:id'))) {
+    content = <CirclePage {...withParams(params)} />;
+  } else if (path === '/circles') {
+    content = <CirclesPage {...pageProps} />;
+  } else if (path === '/bookings') {
+    content = <BookingsPage {...pageProps} />;
   } else if ((params = matchRoute(path, '/room/:slug'))) {
     content = <RoomPage {...withParams(params)} />;
     fullBleed = true;
@@ -197,6 +208,20 @@ export default function Shell() {
             </Link>
 
             <nav className="flex items-center gap-1.5 text-xs">
+              <Link
+                to="/circles"
+                className="rounded-lg p-2 text-muted transition-colors hover:bg-white/5 hover:text-ink"
+                aria-label="Friend circles"
+              >
+                <UsersIcon className="h-4.5 w-4.5" />
+              </Link>
+              <Link
+                to="/bookings"
+                className="rounded-lg p-2 text-muted transition-colors hover:bg-white/5 hover:text-ink"
+                aria-label="1:1 bookings"
+              >
+                <ChatIcon className="h-4.5 w-4.5" />
+              </Link>
               <Link
                 to="/create"
                 className="rounded-lg p-2 text-muted transition-colors hover:bg-white/5 hover:text-ink"

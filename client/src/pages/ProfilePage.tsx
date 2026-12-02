@@ -11,13 +11,15 @@
  */
 import { useEffect, useState, type ReactNode } from 'react';
 import type { PageProps } from '../shell/pageProps';
-import type { Creator, Post, Wallet } from '../types/social';
+import type { BookingOffer, Creator, Post, Wallet } from '../types/social';
 import {
   SocialError,
   formatKes,
   getCreator,
+  getMyBookingOffer,
   getWallet,
   listMyPosts,
+  saveMyBookingOffer,
   saveMyCreatorSubscription,
   timeAgo,
 } from '../lib/social';
@@ -87,6 +89,17 @@ export default function ProfilePage({
   const [offerError, setOfferError] = useState<string | null>(null);
   const [offerSaved, setOfferSaved] = useState(false);
 
+  // Paid 1:1 offer — a separate price from subscriptions, contact revealed
+  // only after a booking is paid.
+  const [bookingOffer, setBookingOffer] = useState<BookingOffer | null>(null);
+  const [bookingEnabled, setBookingEnabled] = useState(false);
+  const [bookingPrice, setBookingPrice] = useState('0');
+  const [bookingBlurb, setBookingBlurb] = useState('');
+  const [bookingContact, setBookingContact] = useState('');
+  const [savingBooking, setSavingBooking] = useState(false);
+  const [bookingError, setBookingError] = useState<string | null>(null);
+  const [bookingSaved, setBookingSaved] = useState(false);
+
   const canAck = Boolean(
     config.commerce.adult && account && Number(account.profile?.age) >= 18 && !adultOk,
   );
@@ -106,11 +119,12 @@ export default function ProfilePage({
     (async () => {
       // The count deliberately asks for a single row: only `total` is wanted,
       // the grid below fetches its own page of full posts.
-      const [balance, count, mine, card] = await Promise.allSettled([
+      const [balance, count, mine, card, booking] = await Promise.allSettled([
         getWallet(),
         listMyPosts({ size: 1 }),
         listMyPosts(),
         getCreator(Number(account.id)),
+        getMyBookingOffer(),
       ]);
       if (dead) return;
 
@@ -131,6 +145,14 @@ export default function ProfilePage({
         setOfferPrice(String(next.subscription.price));
         setOfferPeriod(String(next.subscription.periodDays));
         setOfferPerk(next.subscription.perk);
+      }
+      if (booking.status === 'fulfilled') {
+        const offer = booking.value.offer;
+        setBookingOffer(offer);
+        setBookingEnabled(offer.enabled);
+        setBookingPrice(String(offer.price));
+        setBookingBlurb(offer.blurb);
+        setBookingContact(offer.contact);
       }
       setLoading(false);
     })();
@@ -169,6 +191,28 @@ export default function ProfilePage({
       setOfferError(toError(err).message);
     } finally {
       setSavingOffer(false);
+    }
+  }
+
+  async function saveBookingOffer() {
+    if (savingBooking) return;
+    setSavingBooking(true);
+    setBookingError(null);
+    setBookingSaved(false);
+    try {
+      const res = await saveMyBookingOffer({
+        enabled: bookingEnabled,
+        price: Math.max(0, Math.round(Number(bookingPrice) || 0)),
+        blurb: bookingBlurb.trim(),
+        contact: bookingContact.trim(),
+      });
+      setBookingOffer(res.offer);
+      setBookingPrice(String(res.offer.price));
+      setBookingSaved(true);
+    } catch (err) {
+      setBookingError(toError(err).message);
+    } finally {
+      setSavingBooking(false);
     }
   }
 
@@ -441,6 +485,123 @@ export default function ProfilePage({
               {config.commerce.commissionRate}% — the rest lands in your wallet.
             </p>
           )}
+        </div>
+      )}
+
+      {/* ── Paid 1:1 bookings ───────────────────────────────────────────── */}
+      {config.commerce.bookings && (
+        <div className="card p-5">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <p className="label">1:1 bookings</p>
+              <p className="mt-1 text-xs leading-relaxed text-muted">
+                Set a price for a one-to-one meet-up. A buyer pays first; only then do they see
+                the contact detail you put below and get a private room with you.
+              </p>
+            </div>
+            {bookingOffer?.enabled && (
+              <span className="rounded-full bg-ok/15 px-2.5 py-1 text-[11px] font-semibold text-ok">
+                Live · {formatKes(bookingOffer.price)}
+              </span>
+            )}
+          </div>
+
+          <label className="mt-4 flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-white/10 bg-surface-3/40 px-4 py-3">
+            <span>
+              <span className="block text-sm font-semibold text-ink">Take 1:1 bookings</span>
+              <span className="block text-xs text-muted">
+                {bookingEnabled
+                  ? 'Your price and pitch show on your public page.'
+                  : 'Off — nobody can book you.'}
+              </span>
+            </span>
+            <input
+              type="checkbox"
+              checked={bookingEnabled}
+              onChange={(event) => {
+                setBookingEnabled(event.target.checked);
+                setBookingSaved(false);
+              }}
+              className="h-5 w-5 shrink-0 accent-accent"
+            />
+          </label>
+
+          {bookingEnabled && (
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="label" htmlFor="booking-price">
+                  Price (KES)
+                </label>
+                <input
+                  id="booking-price"
+                  className="field"
+                  inputMode="numeric"
+                  value={bookingPrice}
+                  onChange={(event) => {
+                    setBookingPrice(event.target.value.replace(/[^0-9]/g, ''));
+                    setBookingSaved(false);
+                  }}
+                />
+                <p className="mt-1 text-[11px] text-muted">
+                  {formatKes(config.commerce.minPrice)}–{formatKes(config.commerce.maxPrice)}.
+                </p>
+              </div>
+              <div>
+                <label className="label" htmlFor="booking-contact">
+                  Contact after payment
+                </label>
+                <input
+                  id="booking-contact"
+                  className="field"
+                  maxLength={120}
+                  value={bookingContact}
+                  placeholder="WhatsApp, Telegram, phone…"
+                  onChange={(event) => {
+                    setBookingContact(event.target.value);
+                    setBookingSaved(false);
+                  }}
+                />
+                <p className="mt-1 text-[11px] text-muted">Only paid buyers see this.</p>
+              </div>
+              <div className="sm:col-span-2">
+                <label className="label" htmlFor="booking-blurb">
+                  What you offer
+                </label>
+                <input
+                  id="booking-blurb"
+                  className="field"
+                  maxLength={200}
+                  value={bookingBlurb}
+                  placeholder="Dinner, a call, a shoot, a date…"
+                  onChange={(event) => {
+                    setBookingBlurb(event.target.value);
+                    setBookingSaved(false);
+                  }}
+                />
+              </div>
+            </div>
+          )}
+
+          {bookingError && (
+            <p className="mt-3 rounded-xl border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
+              {bookingError}
+            </p>
+          )}
+          {bookingSaved && (
+            <p className="mt-3 rounded-xl border border-ok/30 bg-ok/10 px-3 py-2 text-xs text-ok">
+              1:1 booking settings saved.
+            </p>
+          )}
+
+          <button
+            type="button"
+            className="btn btn-primary mt-3"
+            onClick={() => void saveBookingOffer()}
+            disabled={savingBooking}
+          >
+            {savingBooking && <SpinnerIcon className="h-4 w-4" />}
+            {savingBooking ? 'Saving…' : 'Save booking offer'}
+          </button>
         </div>
       )}
 

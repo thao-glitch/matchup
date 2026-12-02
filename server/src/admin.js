@@ -264,6 +264,11 @@ async function overview(matchmaker, roomHub) {
       mariaStore.dbStats().catch(() => null),
     ]);
 
+  const [circleCounts, bookingCounts] = await Promise.all([
+    socialStore.circleStats().catch(() => ({ total: 0 })),
+    socialStore.bookingStats().catch(() => ({ total: 0, pending: 0, paid: 0, completed: 0, gross: 0 })),
+  ]);
+
   return {
     accounts: accounts_,
     payments,
@@ -274,6 +279,8 @@ async function overview(matchmaker, roomHub) {
       charges: charges ?? { count: 0, gross: 0, commission: 0, net: 0, pending: 0, paid: 0, byDay: [] },
       wallets: wallets ?? { held: 0, earned: 0, paidOut: 0, wallets: 0, pendingPayouts: 0, pendingAmount: 0 },
       rooms: { ...(rooms_ ?? { live: 0, total: 0 }), ...(liveRooms || { rooms: 0, participants: 0 }) },
+      circles: circleCounts,
+      bookings: bookingCounts,
     },
     store: { mode: backend },
     database,
@@ -433,6 +440,9 @@ async function listPosts(query) {
     q: query.q,
     adult: true, // the dashboard sees everything, including the adult shelf
     creatorId: query.creatorId || null,
+    // Circle posts are private to members in the app, but the owner supervises
+    // every post on the platform — including those.
+    includeCircles: true,
     // `''` (the dashboard's "All") must mean every status, not the feed default.
     status: query.status && query.status !== '' ? query.status : 'all',
   });
@@ -525,6 +535,8 @@ async function listRooms(query) {
     // fall back to live-only results.
     status: query.status === 'all' || query.status === '' ? '' : query.status || 'live',
     adult: null,
+    // Owner supervision includes circle and booking rooms.
+    includePrivate: true,
     page: query.page,
     size: query.size,
   });
@@ -554,6 +566,22 @@ async function updateRoom(admin, id, patch = {}, roomHub = null) {
     isAdult: before.isAdult,
   });
   return socialStore.getRoomById(id);
+}
+
+// ── Friend circles / paid 1:1 bookings (supervision) ────────────────────────
+
+async function listCircles(query = {}) {
+  requireDb();
+  return socialStore.listAllCircles({ page: query.page, size: query.size });
+}
+
+async function listBookings(query = {}) {
+  requireDb();
+  return socialStore.listAllBookings({
+    status: query.status || '',
+    page: query.page,
+    size: query.size,
+  });
 }
 
 // ── Earnings / wallets ───────────────────────────────────────────────────────
@@ -639,6 +667,8 @@ async function accountDetail(admin, id) {
     stamps,
     roomsHosted,
     liveRooms,
+    circleRows,
+    bookingRows,
   ] = await Promise.all([
     socialStore.listPosts({ creatorId: uid, adult: true, status: 'all', page: 1, size: 50 }),
     mariaStore.query(
@@ -707,6 +737,19 @@ async function accountDetail(admin, id) {
         WHERE account_id = ? ORDER BY at DESC LIMIT 50`,
       [uid],
     ),
+    mariaStore.query(
+      `SELECT c.*, m.role AS my_role,
+              (SELECT COUNT(*) FROM circle_members m2 WHERE m2.circle_id = c.id) AS members
+         FROM circle_members m JOIN circles c ON c.id = m.circle_id
+        WHERE m.account_id = ? ORDER BY c.id DESC LIMIT 50`,
+      [uid],
+    ),
+    mariaStore.query(
+      `SELECT * FROM bookings
+        WHERE seller_account_id = ? OR buyer_account_id = ?
+        ORDER BY id DESC LIMIT 100`,
+      [uid, uid],
+    ),
   ]);
 
   audit(admin, 'account.inspect', `#${uid} @${account.username}`);
@@ -735,6 +778,8 @@ async function accountDetail(admin, id) {
         chargesEarned: chargesEarned.length,
         sessions: Number(sessions[0]?.live) || 0,
         roomsHosted: roomsHosted.length,
+        circles: circleRows.length,
+        bookings: bookingRows.length,
       },
     },
     posts: posts.items,
@@ -798,6 +843,29 @@ async function accountDetail(admin, id) {
         at: Number(row.at) || 0,
       })),
     },
+    circles: circleRows.map((row) => ({
+      id: Number(row.id),
+      name: row.name,
+      role: row.my_role,
+      members: Number(row.members) || 0,
+      ownerId: Number(row.owner_account_id),
+      ownerName: row.owner_username,
+      createdAt: row.created_at,
+    })),
+    bookings: bookingRows.map((row) => ({
+      id: Number(row.id),
+      sellerId: Number(row.seller_account_id),
+      sellerName: row.seller_username,
+      buyerId: Number(row.buyer_account_id),
+      buyerName: row.buyer_username,
+      price: Number(row.price) || 0,
+      currency: row.currency || 'KES',
+      status: row.status,
+      roomSlug: row.room_slug || null,
+      createdAt: row.created_at,
+      paidAt: row.paid_at,
+      completedAt: row.completed_at,
+    })),
   };
 }
 
@@ -941,6 +1009,10 @@ const RESET_TABLES = [
   'wallet_entries',
   'wallets',
   'charges',
+  'bookings',
+  'booking_offers',
+  'circle_members',
+  'circles',
   'posts',
   'rooms',
   'passport_stamps',
@@ -968,6 +1040,8 @@ const RESET_SEQUENCES = [
   'creator_subs',
   'subscriptions',
   'rooms',
+  'circles',
+  'bookings',
   'payments',
   'audit_log',
 ];
@@ -1047,6 +1121,8 @@ module.exports = {
   reviewCharge,
   listRooms,
   updateRoom,
+  listCircles,
+  listBookings,
   earnings,
   listWallets,
   adjustWallet,

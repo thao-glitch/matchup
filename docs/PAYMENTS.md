@@ -91,7 +91,7 @@ enters a creator's wallet: the split happens once, at settlement.
 ## 3. How the app is wired
 
 One table, `charges`, holds every payment on the platform — premium, post
-purchases and room entry alike:
+purchases, room entry and paid 1:1 bookings alike:
 
 1. **The row is written first**, then the STK push is fired. The
    `CheckoutRequestID` is written onto the row immediately after, and it is
@@ -111,7 +111,9 @@ purchases and room entry alike:
    a six-second head start. Three independent ways to reach `paid`.
 
 For a premium charge, settling stamps `premium_until` on the **buyer** — they
-bought time, not credit, so no creator wallet is touched.
+bought time, not credit, so no creator wallet is touched. A `booking` charge
+settles a paid 1:1 order: the seller's net is credited, the booking is marked
+paid, and a private two-person room is created for the pair.
 
 The period is stamped onto the charge row when it is opened, so editing the
 price or the premium length in Settings later cannot change what someone was

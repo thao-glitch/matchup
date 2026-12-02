@@ -59,6 +59,8 @@ const KNOWN_FAILURES = new Set([
 /** Leftover reason codes have no message of their own — say them in words. */
 const REASON_TEXT: Record<string, string> = {
   'groups-disabled': 'Group calls are switched off right now.',
+  'not-member': 'This room is inside a private circle. Ask the owner to add you first.',
+  'booking-only': 'This is a private 1:1 room — only the two people on the paid booking can enter.',
 };
 
 const STATE_META: Record<CallState, { label: string; className: string }> = {

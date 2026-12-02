@@ -51,6 +51,8 @@ function mapPost(row) {
     caption: row.caption || '',
     mediaKey: row.media_key || null,
     linkUrl: row.link_url || null,
+    /** Non-null: a circle-only post. Never returned by the public feed. */
+    circleId: row.circle_id == null ? null : Number(row.circle_id),
     price: num(row.price),
     currency: row.currency || 'KES',
     /** Paid access window in minutes; null means pre-timed-access forever. */
@@ -136,6 +138,9 @@ function mapRoom(row) {
     currency: row.currency || 'KES',
     isAdult: Boolean(row.is_adult),
     maxParticipants: Number(row.max_participants) || 6,
+    /** Set for friend-circle rooms and paid 1:1 booking rooms. */
+    circleId: row.circle_id == null ? null : Number(row.circle_id),
+    bookingId: row.booking_id == null ? null : Number(row.booking_id),
     status: row.status,
     createdAt: iso(row.created_at),
     endedAt: iso(row.ended_at),
@@ -175,12 +180,13 @@ async function insertPost({
   currency = 'KES',
   isAdult = false,
   accessMinutes = null,
+  circleId = null,
 }) {
   const res = await query(
     `INSERT INTO posts
        (account_id, username, type, caption, media_key, link_url, price, currency, is_adult,
-        access_minutes)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        access_minutes, circle_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       accountId,
       username,
@@ -195,6 +201,7 @@ async function insertPost({
       accessMinutes == null
         ? null
         : Math.min(1440, Math.max(1, Math.trunc(Number(accessMinutes) || 60))),
+      circleId == null ? null : Number(circleId),
     ],
   );
   return getPost(res.insertId);
@@ -234,6 +241,8 @@ async function listPosts({
   q = '',
   adult = false,
   creatorId = null,
+  circleId = null,
+  includeCircles = false,
   all = false,
   status = '',
   readReplica = false,
@@ -247,6 +256,13 @@ async function listPosts({
   const where = [];
   const params = [];
 
+  if (circleId) {
+    where.push('p.circle_id = ?');
+    params.push(Number(circleId));
+  } else if (!includeCircles) {
+    // Circle posts are private by default — only their own feed asks for them.
+    where.push('p.circle_id IS NULL');
+  }
   if (creatorId) {
     where.push('p.account_id = ?');
     params.push(Number(creatorId));
@@ -1180,6 +1196,352 @@ async function walletStats() {
   };
 }
 
+// ── Friend circles ───────────────────────────────────────────────────────────
+
+function mapCircle(row) {
+  if (!row) return null;
+  return {
+    id: Number(row.id),
+    name: row.name,
+    description: row.description || '',
+    ownerId: Number(row.owner_account_id),
+    ownerName: row.owner_username,
+    inviteCode: row.invite_code,
+    members: Number(row.members) || 0,
+    createdAt: iso(row.created_at),
+  };
+}
+
+function mapCircleMember(row) {
+  if (!row) return null;
+  return {
+    accountId: Number(row.account_id),
+    username: row.username,
+    role: row.role,
+    joinedAt: iso(row.joined_at),
+  };
+}
+
+const randomInvite = () => `c${crypto.randomBytes(5).toString('hex')}`;
+
+async function insertCircle({ ownerId, ownerName, name, description = '' }) {
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    try {
+      const res = await query(
+        `INSERT INTO circles (name, description, owner_account_id, owner_username, invite_code)
+         VALUES (?, ?, ?, ?, ?)`,
+        [
+          String(name).slice(0, 60),
+          String(description || '').slice(0, 200),
+          Number(ownerId),
+          ownerName,
+          randomInvite(),
+        ],
+      );
+      await addCircleMember({
+        circleId: res.insertId,
+        accountId: ownerId,
+        username: ownerName,
+        role: 'owner',
+      });
+      return getCircle(res.insertId);
+    } catch (err) {
+      if (err.code !== 'ER_DUP_ENTRY') throw err;
+    }
+  }
+  throw new Error('could not allocate a circle invite code');
+}
+
+async function getCircle(id) {
+  const rows = await query(
+    `SELECT c.*, (SELECT COUNT(*) FROM circle_members m WHERE m.circle_id = c.id) AS members
+       FROM circles c WHERE c.id = ? LIMIT 1`,
+    [Number(id)],
+  );
+  return mapCircle(rows[0]);
+}
+
+async function getCircleByInvite(code) {
+  const rows = await query('SELECT id FROM circles WHERE invite_code = ? LIMIT 1', [
+    String(code || '').trim(),
+  ]);
+  return rows[0] ? getCircle(rows[0].id) : null;
+}
+
+async function listCirclesForAccount(accountId) {
+  const rows = await query(
+    `SELECT c.*, (SELECT COUNT(*) FROM circle_members m2 WHERE m2.circle_id = c.id) AS members,
+            m.role AS my_role
+       FROM circle_members m
+       JOIN circles c ON c.id = m.circle_id
+      WHERE m.account_id = ?
+      ORDER BY c.id DESC`,
+    [Number(accountId)],
+  );
+  return rows.map((row) => ({ ...mapCircle(row), myRole: row.my_role }));
+}
+
+async function listCircleMembers(circleId) {
+  const rows = await query(
+    `SELECT * FROM circle_members WHERE circle_id = ? ORDER BY role = 'owner' DESC, joined_at ASC`,
+    [Number(circleId)],
+  );
+  return rows.map(mapCircleMember);
+}
+
+async function addCircleMember({ circleId, accountId, username, role = 'member' }) {
+  await query(
+    `INSERT INTO circle_members (circle_id, account_id, username, role)
+     VALUES (?, ?, ?, ?)
+     ON DUPLICATE KEY UPDATE username = VALUES(username)`,
+    [Number(circleId), Number(accountId), username, role === 'owner' ? 'owner' : 'member'],
+  );
+  return listCircleMembers(circleId);
+}
+
+async function removeCircleMember(circleId, accountId) {
+  const res = await query('DELETE FROM circle_members WHERE circle_id = ? AND account_id = ?', [
+    Number(circleId),
+    Number(accountId),
+  ]);
+  return Number(res.affectedRows) > 0;
+}
+
+async function isCircleMember(circleId, accountId) {
+  if (!circleId || !accountId) return false;
+  const rows = await query(
+    'SELECT 1 FROM circle_members WHERE circle_id = ? AND account_id = ? LIMIT 1',
+    [Number(circleId), Number(accountId)],
+  );
+  return rows.length > 0;
+}
+
+async function circleStats() {
+  const [row] = await query('SELECT COUNT(*) AS total FROM circles');
+  return { total: Number(row?.total) || 0 };
+}
+
+// ── Paid 1:1 bookings ────────────────────────────────────────────────────────
+
+function mapBookingOffer(row) {
+  return {
+    enabled: Boolean(row?.enabled),
+    price: row ? num(row.price) : 0,
+    currency: row?.currency || 'KES',
+    blurb: row?.blurb || '',
+    contact: row?.contact || '',
+  };
+}
+
+function mapBooking(row) {
+  if (!row) return null;
+  return {
+    id: Number(row.id),
+    sellerId: Number(row.seller_account_id),
+    sellerName: row.seller_username,
+    buyerId: Number(row.buyer_account_id),
+    buyerName: row.buyer_username,
+    price: num(row.price),
+    currency: row.currency || 'KES',
+    note: row.note || '',
+    status: row.status,
+    chargeId: row.charge_id == null ? null : Number(row.charge_id),
+    roomSlug: row.room_slug || null,
+    /** Only populated on the participant-only detail/list query. */
+    sellerContact: row.seller_contact || null,
+    buyerPhone: row.buyer_phone || null,
+    chargeStatus: row.charge_status || null,
+    createdAt: iso(row.created_at),
+    paidAt: iso(row.paid_at),
+    completedAt: iso(row.completed_at),
+  };
+}
+
+async function getBookingOffer(accountId) {
+  const rows = await query('SELECT * FROM booking_offers WHERE account_id = ? LIMIT 1', [
+    Number(accountId),
+  ]);
+  return mapBookingOffer(rows[0]);
+}
+
+async function putBookingOffer(accountId, patch = {}) {
+  const current = await getBookingOffer(accountId);
+  const enabled = patch.enabled === undefined ? current.enabled : Boolean(patch.enabled);
+  const price = patch.price === undefined ? current.price : Math.max(0, num(patch.price));
+  const currency = String(patch.currency || current.currency || 'KES').slice(0, 3).toUpperCase();
+  const blurb =
+    patch.blurb === undefined ? current.blurb : String(patch.blurb || '').trim().slice(0, 200);
+  const contact =
+    patch.contact === undefined ? current.contact : String(patch.contact || '').trim().slice(0, 120);
+  await query(
+    `INSERT INTO booking_offers (account_id, enabled, price, currency, blurb, contact)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON DUPLICATE KEY UPDATE
+       enabled = VALUES(enabled), price = VALUES(price), currency = VALUES(currency),
+       blurb = VALUES(blurb), contact = VALUES(contact)`,
+    [Number(accountId), enabled ? 1 : 0, price, currency, blurb, contact],
+  );
+  return getBookingOffer(accountId);
+}
+
+const BOOKING_SELECT = `
+  SELECT b.*, o.contact AS seller_contact, c.phone AS buyer_phone, c.status AS charge_status
+    FROM bookings b
+    LEFT JOIN booking_offers o ON o.account_id = b.seller_account_id
+    LEFT JOIN charges c ON c.id = b.charge_id
+`;
+
+async function insertBooking({
+  sellerId,
+  sellerUsername,
+  buyerId,
+  buyerUsername,
+  price,
+  currency = 'KES',
+  note = '',
+}) {
+  const res = await query(
+    `INSERT INTO bookings
+       (seller_account_id, seller_username, buyer_account_id, buyer_username, price, currency, note)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [
+      Number(sellerId),
+      sellerUsername,
+      Number(buyerId),
+      buyerUsername,
+      Math.max(0, num(price)),
+      currency,
+      String(note || '').slice(0, 200),
+    ],
+  );
+  return getBooking(res.insertId);
+}
+
+async function getBooking(id) {
+  const rows = await query(`${BOOKING_SELECT} WHERE b.id = ? LIMIT 1`, [Number(id)]);
+  return mapBooking(rows[0]);
+}
+
+async function listBookingsForAccount(accountId, { role = 'all', page = 1, size = 20 } = {}) {
+  const limit = pageSize(size);
+  const offset = (pageNumber(page) - 1) * limit;
+  const where = [];
+  const params = [];
+  if (role === 'seller') {
+    where.push('b.seller_account_id = ?');
+    params.push(Number(accountId));
+  } else if (role === 'buyer') {
+    where.push('b.buyer_account_id = ?');
+    params.push(Number(accountId));
+  } else {
+    where.push('(b.seller_account_id = ? OR b.buyer_account_id = ?)');
+    params.push(Number(accountId), Number(accountId));
+  }
+  const whereSql = `WHERE ${where.join(' AND ')}`;
+  const [countRows] = await query(`SELECT COUNT(*) AS total FROM bookings b ${whereSql}`, params);
+  const rows = await query(
+    `${BOOKING_SELECT} ${whereSql} ORDER BY b.id DESC LIMIT ${limit} OFFSET ${offset}`,
+    params,
+  );
+  return {
+    items: rows.map(mapBooking),
+    total: Number(countRows?.total) || 0,
+    page: pageNumber(page),
+    size: limit,
+  };
+}
+
+/** Dashboard lens: every circle, with its member count. */
+async function listAllCircles({ page = 1, size = 25 } = {}) {
+  const limit = pageSize(size, 25);
+  const offset = (pageNumber(page) - 1) * limit;
+  const [countRows] = await query('SELECT COUNT(*) AS total FROM circles');
+  const rows = await query(
+    `SELECT c.*, (SELECT COUNT(*) FROM circle_members m WHERE m.circle_id = c.id) AS members
+       FROM circles c ORDER BY c.id DESC LIMIT ${limit} OFFSET ${offset}`,
+  );
+  return {
+    items: rows.map(mapCircle),
+    total: Number(countRows?.total) || 0,
+    page: pageNumber(page),
+    size: limit,
+  };
+}
+
+/** Dashboard lens: every booking, with its receipt and contact state. */
+async function listAllBookings({ status = '', page = 1, size = 25 } = {}) {
+  const limit = pageSize(size, 25);
+  const offset = (pageNumber(page) - 1) * limit;
+  const where = status ? 'WHERE b.status = ?' : '';
+  const params = status ? [status] : [];
+  const [countRows] = await query(`SELECT COUNT(*) AS total FROM bookings b ${where}`, params);
+  const rows = await query(
+    `${BOOKING_SELECT} ${where} ORDER BY b.id DESC LIMIT ${limit} OFFSET ${offset}`,
+    params,
+  );
+  return {
+    items: rows.map(mapBooking),
+    total: Number(countRows?.total) || 0,
+    page: pageNumber(page),
+    size: limit,
+  };
+}
+
+async function setBookingCharge(id, chargeId) {
+  await query('UPDATE bookings SET charge_id = ? WHERE id = ?', [Number(chargeId), Number(id)]);
+}
+
+/** Winner-only: pending → paid, exactly once. */
+async function markBookingPaid(id, { chargeId = null } = {}) {
+  const res = await query(
+    `UPDATE bookings
+        SET status = 'paid', paid_at = NOW(), charge_id = COALESCE(?, charge_id)
+      WHERE id = ? AND status = 'pending'`,
+    [chargeId == null ? null : Number(chargeId), Number(id)],
+  );
+  return Number(res.affectedRows) > 0;
+}
+
+async function setBookingRoom(id, slug) {
+  await query('UPDATE bookings SET room_slug = ? WHERE id = ?', [slug, Number(id)]);
+}
+
+async function completeBooking(id) {
+  await query(
+    `UPDATE bookings SET status = 'completed', completed_at = NOW()
+      WHERE id = ? AND status = 'paid'`,
+    [Number(id)],
+  );
+  return getBooking(id);
+}
+
+async function cancelBooking(id, accountId) {
+  const res = await query(
+    `UPDATE bookings SET status = 'cancelled'
+      WHERE id = ? AND buyer_account_id = ? AND status = 'pending'`,
+    [Number(id), Number(accountId)],
+  );
+  return Number(res.affectedRows) > 0;
+}
+
+async function bookingStats() {
+  const [row] = await query(
+    `SELECT COUNT(*) AS total,
+            SUM(status = 'pending') AS pending,
+            SUM(status = 'paid') AS paid,
+            SUM(status = 'completed') AS completed,
+            COALESCE(SUM(CASE WHEN status IN ('paid','completed') THEN price END), 0) AS gross
+       FROM bookings`,
+  );
+  return {
+    total: Number(row?.total) || 0,
+    pending: Number(row?.pending) || 0,
+    paid: Number(row?.paid) || 0,
+    completed: Number(row?.completed) || 0,
+    gross: num(row?.gross),
+  };
+}
+
 // ── Rooms ────────────────────────────────────────────────────────────────────
 
 const randomSlug = () => `r${crypto.randomBytes(4).toString('hex')}`;
@@ -1193,6 +1555,8 @@ async function insertRoom({
   currency = 'KES',
   isAdult = false,
   maxParticipants = 6,
+  circleId = null,
+  bookingId = null,
 }) {
   // A short unique slug keeps join URLs copyable; retry on the (rare) collision.
   for (let attempt = 0; attempt < 4; attempt += 1) {
@@ -1200,8 +1564,9 @@ async function insertRoom({
     try {
       const res = await query(
         `INSERT INTO rooms
-           (slug, title, kind, host_account_id, host_username, price, currency, is_adult, max_participants)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           (slug, title, kind, host_account_id, host_username, price, currency, is_adult,
+            max_participants, circle_id, booking_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           slug,
           String(title).slice(0, 80),
@@ -1212,6 +1577,8 @@ async function insertRoom({
           currency,
           isAdult ? 1 : 0,
           Math.min(12, Math.max(2, Number(maxParticipants) || 6)),
+          circleId == null ? null : Number(circleId),
+          bookingId == null ? null : Number(bookingId),
         ],
       );
       return getRoomById(res.insertId);
@@ -1232,7 +1599,16 @@ async function getRoomBySlug(slug) {
   return mapRoom(rows[0]);
 }
 
-async function listRooms({ kind = '', status = 'live', adult = null, page = 1, size = 50 } = {}) {
+async function listRooms({
+  kind = '',
+  status = 'live',
+  adult = null,
+  circleId = null,
+  bookingId = null,
+  includePrivate = false,
+  page = 1,
+  size = 50,
+} = {}) {
   const limit = pageSize(size, 50);
   const offset = (pageNumber(page) - 1) * limit;
   const where = [];
@@ -1244,6 +1620,16 @@ async function listRooms({ kind = '', status = 'live', adult = null, page = 1, s
   if (kind) {
     where.push('kind = ?');
     params.push(kind);
+  }
+  if (circleId) {
+    where.push('circle_id = ?');
+    params.push(Number(circleId));
+  } else if (bookingId) {
+    where.push('booking_id = ?');
+    params.push(Number(bookingId));
+  } else if (!includePrivate) {
+    // The public Live tab only lists public rooms.
+    where.push('circle_id IS NULL AND booking_id IS NULL');
   }
   if (adult === false) where.push('is_adult = 0');
   if (adult === true) where.push('is_adult = 1');
@@ -1331,6 +1717,30 @@ module.exports = {
   listRooms,
   setRoomStatus,
   roomStats,
+  // friend circles
+  insertCircle,
+  getCircle,
+  getCircleByInvite,
+  listCirclesForAccount,
+  listCircleMembers,
+  addCircleMember,
+  removeCircleMember,
+  isCircleMember,
+  circleStats,
+  listAllCircles,
+  // paid 1:1 bookings
+  getBookingOffer,
+  putBookingOffer,
+  insertBooking,
+  getBooking,
+  listBookingsForAccount,
+  listAllBookings,
+  setBookingCharge,
+  markBookingPaid,
+  setBookingRoom,
+  completeBooking,
+  cancelBooking,
+  bookingStats,
   // mapping (shared with the admin layer)
   mapPost,
   mapCharge,

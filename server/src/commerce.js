@@ -235,6 +235,23 @@ async function createPost(user, input = {}) {
     price = Math.min(c.maxPrice, Math.max(c.minPrice, price));
   }
 
+  // Circle posts are private to the group. They are deliberately free: a
+  // friend group is a place to share, not another paywall to manage.
+  let circleId = null;
+  if (input.circleId != null && input.circleId !== '') {
+    circleId = Number(input.circleId);
+    if (!Number.isInteger(circleId) || circleId <= 0) {
+      throw new AuthError('circle', 'That circle does not exist.', 400);
+    }
+    if (!c.circles) {
+      throw new AuthError('circles-disabled', 'Circles are switched off right now.', 409);
+    }
+    if (!(await socialStore.isCircleMember(circleId, user.id))) {
+      throw new AuthError('not-member', 'Join that circle before posting to it.', 403);
+    }
+    price = 0;
+  }
+
   // Paid posts are always timed — never forever. The window travels with the
   // post and is stamped onto the buyer's access row at settlement time.
   let accessMinutes = null;
@@ -255,6 +272,7 @@ async function createPost(user, input = {}) {
     currency: c.currency,
     isAdult,
     accessMinutes,
+    circleId,
   });
 }
 
@@ -304,6 +322,13 @@ async function postDetail(user, id) {
   const post = await socialStore.getPost(id);
   if (!post || post.status === 'removed') {
     throw new AuthError('not-found', 'That post is no longer here.', 404);
+  }
+  if (post.circleId) {
+    const member = user ? await socialStore.isCircleMember(post.circleId, user.id) : false;
+    if (!member) {
+      // Do not confirm the post exists to someone outside the circle.
+      throw new AuthError('not-found', 'That post is no longer here.', 404);
+    }
   }
   if (post.isAdult && !isAdultAllowed(user)) {
     throw new AuthError('adult-only', 'This post is for accounts aged 18 and over.', 403);
@@ -508,6 +533,10 @@ async function readPostMedia(user, id, res, token) {
   }
   const claim = token ? mediaToken.verify(id, token) : null;
   const viewerId = user?.id ?? claim?.accountId ?? null;
+  if (post.circleId) {
+    const member = viewerId ? await socialStore.isCircleMember(post.circleId, viewerId) : false;
+    if (!member) throw new AuthError('not-found', 'No media on that post.', 404);
+  }
   // A Bearer request is evaluated live; a claim carries the18+ verdict it was
   // minted with (the route only ever mints after that viewer passed the gate).
   const adultOk = user ? isAdultAllowed(user) : Boolean(claim?.adult);
@@ -618,24 +647,37 @@ async function pruneMedia({ dryRun = false } = {}) {
   };
 }
 
+async function assertPostVisible(post, user, { write = false } = {}) {
+  if (!post || post.status === 'removed') {
+    throw new AuthError('not-found', 'That post is gone.', 404);
+  }
+  if (post.circleId) {
+    const member = user ? await socialStore.isCircleMember(post.circleId, user.id) : false;
+    if (!member) throw new AuthError('not-found', 'That post is gone.', 404);
+  }
+  if (post.isAdult && !isAdultAllowed(user)) {
+    throw new AuthError(
+      'adult-only',
+      write
+        ? 'This post is for accounts aged 18 and over.'
+        : 'This post is for accounts aged 18 and over.',
+      403,
+    );
+  }
+}
+
 async function like(user, id, liked) {
   requireDb();
   requireUser(user);
   const post = await socialStore.getPost(id, { withCountry: false });
-  if (!post || post.status === 'removed') throw new AuthError('not-found', 'That post is gone.', 404);
-  if (post.isAdult && !isAdultAllowed(user)) {
-    throw new AuthError('adult-only', 'This post is for accounts aged 18 and over.', 403);
-  }
+  await assertPostVisible(post, user, { write: true });
   return socialStore.likePost(id, user.id, Boolean(liked));
 }
 
 async function listComments(user, id) {
   requireDb();
   const post = await socialStore.getPost(id, { withCountry: false });
-  if (!post || post.status === 'removed') throw new AuthError('not-found', 'That post is gone.', 404);
-  if (post.isAdult && !isAdultAllowed(user)) {
-    throw new AuthError('adult-only', 'This post is for accounts aged 18 and over.', 403);
-  }
+  await assertPostVisible(post, user);
   return { items: await socialStore.listComments(id) };
 }
 
@@ -643,13 +685,17 @@ async function addComment(user, id, body) {
   requireDb();
   requireUser(user);
   const post = await socialStore.getPost(id, { withCountry: false });
-  if (!post || post.status === 'removed') throw new AuthError('not-found', 'That post is gone.', 404);
-  if (post.isAdult && !isAdultAllowed(user)) {
-    throw new AuthError('adult-only', 'This post is for accounts aged 18 and over.', 403);
-  }
+  await assertPostVisible(post, user, { write: true });
   const text = String(body ?? '').trim();
   if (!text) throw new AuthError('body', 'Write a comment first.', 400);
-  return { comment: await socialStore.insertComment({ postId: id, accountId: user.id, username: user.username, body: text.slice(0, 500) }) };
+  return {
+    comment: await socialStore.insertComment({
+      postId: id,
+      accountId: user.id,
+      username: user.username,
+      body: text.slice(0, 500),
+    }),
+  };
 }
 
 // ── Creators: follow + subscribe ─────────────────────────────────────────────
@@ -661,6 +707,15 @@ async function creator(user, id) {
   // also gets their follow/subscribe state, which must be read-after-write.
   const found = await socialStore.getCreator(id, user?.id ?? null, { readReplica: !user });
   if (!found) throw new AuthError('not-found', 'That creator does not exist.', 404);
+  // The paid 1:1 offer is public (price + pitch), but the contact detail is
+  // not: it is revealed only after a booking is paid.
+  const offer = await socialStore.getBookingOffer(found.id);
+  found.booking = {
+    enabled: offer.enabled,
+    price: offer.price,
+    currency: offer.currency,
+    blurb: offer.blurb,
+  };
   return { creator: found };
 }
 
@@ -827,6 +882,28 @@ async function resolveTarget(user, purpose, refId) {
     };
   }
 
+  if (purpose === 'booking') {
+    const booking = await socialStore.getBooking(Number(refId));
+    if (!booking) throw new AuthError('not-found', 'That booking no longer exists.', 404);
+    if (booking.buyerId !== user.id) {
+      throw new AuthError('forbidden', 'That booking belongs to someone else.', 403);
+    }
+    if (booking.status !== 'pending') {
+      throw new AuthError('already-owned', 'That booking has already been handled.', 409);
+    }
+    if (!cfg().bookings) {
+      throw new AuthError('bookings-disabled', 'Paid 1:1 bookings are switched off right now.', 409);
+    }
+    return {
+      payeeId: booking.sellerId,
+      payeeUsername: booking.sellerName,
+      amount: booking.price,
+      currency: booking.currency,
+      label: `1:1 with @${booking.sellerName}`,
+      owned: false,
+    };
+  }
+
   if (purpose === 'premium') {
     const p = settings.get().payment;
     if (!p.enabled || !settings.get().features.premium) {
@@ -913,6 +990,12 @@ async function createCharge(user, { purpose, refId, phone } = {}) {
       premiumDays: target.premiumDays ?? null,
       periodDays: target.periodDays ?? null,
     });
+  }
+
+  // The booking row is the durable order; point it at its receipt before the
+  // callback can arrive.
+  if (purpose === 'booking') {
+    await socialStore.setBookingCharge(Number(refId), charge.id);
   }
 
   try {
@@ -1032,6 +1115,38 @@ async function settle(chargeId, { receipt = null, resultCode = 0, description = 
       chargeId: charge.id,
       memo: `Subscription sale → ${charge.buyerUsername}`,
     });
+  } else if (charge.purpose === 'booking') {
+    const booking = await socialStore.getBooking(charge.refId);
+    const paid = await socialStore.markBookingPaid(charge.refId, { chargeId: charge.id });
+    if (paid) {
+      await socialStore.creditWallet(charge.payeeId, charge.net, {
+        kind: 'sale',
+        chargeId: charge.id,
+        memo: `1:1 booking → ${charge.buyerUsername}`,
+      });
+      if (booking) {
+        // Every paid booking gets its own two-person room. The room is free and
+        // gated by booking membership, so the buyer never pays twice to join.
+        try {
+          const room = await socialStore.insertRoom({
+            title: `1:1 · @${booking.sellerName} + @${booking.buyerName}`,
+            kind: 'group',
+            hostId: booking.sellerId,
+            hostUsername: booking.sellerName,
+            price: 0,
+            currency: booking.currency,
+            isAdult: false,
+            maxParticipants: 2,
+            bookingId: booking.id,
+          });
+          await socialStore.setBookingRoom(booking.id, room.slug);
+        } catch (err) {
+          console.error('[settle] booking room creation failed:', err.message);
+        }
+      }
+    } else {
+      console.warn('[settle] booking already settled, skipping credit/room:', charge.refId);
+    }
   } else {
     await socialStore.creditWallet(charge.payeeId, charge.net, {
       kind: 'sale',
@@ -1095,6 +1210,254 @@ async function withdraw(user, { phone, amount } = {}) {
   return { entry };
 }
 
+// ── Friend circles ───────────────────────────────────────────────────────────
+
+async function createCircle(user, { name, description } = {}) {
+  requireDb();
+  requireUser(user);
+  requireEnabled('circles', 'Friend circles are switched off right now.');
+  const clean = String(name ?? '').trim().slice(0, 60);
+  if (!clean) throw new AuthError('name', 'Give your circle a name.', 400);
+  const circle = await socialStore.insertCircle({
+    ownerId: user.id,
+    ownerName: user.username,
+    name: clean,
+    description: String(description ?? '').trim().slice(0, 200),
+  });
+  return { circle };
+}
+
+async function circles(user) {
+  requireDb();
+  requireUser(user);
+  return { items: await socialStore.listCirclesForAccount(user.id) };
+}
+
+async function circle(user, id) {
+  requireDb();
+  requireUser(user);
+  const found = await socialStore.getCircle(id);
+  if (!found) throw new AuthError('not-found', 'That circle does not exist.', 404);
+  if (!(await socialStore.isCircleMember(found.id, user.id))) {
+    throw new AuthError('not-member', 'You are not a member of that circle.', 403);
+  }
+  const members = await socialStore.listCircleMembers(found.id);
+  return {
+    circle: found,
+    members,
+    viewer: { isOwner: found.ownerId === user.id },
+  };
+}
+
+async function addCircleMember(user, id, { username } = {}) {
+  requireDb();
+  requireUser(user);
+  const found = await socialStore.getCircle(id);
+  if (!found) throw new AuthError('not-found', 'That circle does not exist.', 404);
+  if (found.ownerId !== user.id) {
+    throw new AuthError('forbidden', 'Only the circle owner can add friends.', 403);
+  }
+  const name = String(username ?? '').trim();
+  if (!name) throw new AuthError('username', 'Enter the username to add.', 400);
+  const account = await mariaStore.findAccountByUsername(name);
+  if (!account) throw new AuthError('not-found', 'No account has that username.', 404);
+  if (account.banned) throw new AuthError('banned', 'That account is unavailable.', 403);
+  if (account.id === user.id) {
+    throw new AuthError('self', 'You are already in your own circle.', 400);
+  }
+  const members = await socialStore.addCircleMember({
+    circleId: found.id,
+    accountId: account.id,
+    username: account.username,
+    role: 'member',
+  });
+  return { circle: found, members };
+}
+
+async function removeCircleMember(user, id, accountId) {
+  requireDb();
+  requireUser(user);
+  const found = await socialStore.getCircle(id);
+  if (!found) throw new AuthError('not-found', 'That circle does not exist.', 404);
+  const target = Number(accountId);
+  const isSelf = target === user.id;
+  if (!isSelf && found.ownerId !== user.id) {
+    throw new AuthError('forbidden', 'Only the circle owner can remove members.', 403);
+  }
+  if (target === found.ownerId) {
+    throw new AuthError('owner', 'The owner cannot leave their own circle.', 400);
+  }
+  await socialStore.removeCircleMember(found.id, target);
+  return { circle: found, members: await socialStore.listCircleMembers(found.id) };
+}
+
+async function joinCircle(user, { code } = {}) {
+  requireDb();
+  requireUser(user);
+  requireEnabled('circles', 'Friend circles are switched off right now.');
+  const found = await socialStore.getCircleByInvite(code);
+  if (!found) throw new AuthError('not-found', 'That invite code is not valid.', 404);
+  if (await socialStore.isCircleMember(found.id, user.id)) {
+    return { circle: found, joined: false };
+  }
+  await socialStore.addCircleMember({
+    circleId: found.id,
+    accountId: user.id,
+    username: user.username,
+    role: 'member',
+  });
+  return { circle: await socialStore.getCircle(found.id), joined: true };
+}
+
+async function circleFeed(user, id, { page, size, adult } = {}) {
+  requireDb();
+  requireUser(user);
+  const found = await socialStore.getCircle(id);
+  if (!found) throw new AuthError('not-found', 'That circle does not exist.', 404);
+  if (!(await socialStore.isCircleMember(found.id, user.id))) {
+    throw new AuthError('not-member', 'You are not a member of that circle.', 403);
+  }
+  const wantsAdult = adult === true || adult === '1' || adult === 1;
+  const showAdult = wantsAdult && isAdultAllowed(user);
+  const result = await socialStore.listPosts({
+    page,
+    size,
+    circleId: found.id,
+    adult: showAdult,
+  });
+  const items = await socialStore.decorateForViewer(result.items, user.id, isAdultAllowed(user));
+  return { ...result, items };
+}
+
+async function circleRooms(user, id) {
+  requireDb();
+  requireUser(user);
+  if (!(await socialStore.isCircleMember(id, user.id))) {
+    throw new AuthError('not-member', 'You are not a member of that circle.', 403);
+  }
+  const result = await socialStore.listRooms({ circleId: id, status: 'live' });
+  return { items: result.items };
+}
+
+// ── Paid 1:1 bookings ────────────────────────────────────────────────────────
+
+async function myBookingOffer(user) {
+  requireDb();
+  requireUser(user);
+  return { offer: await socialStore.getBookingOffer(user.id) };
+}
+
+async function updateBookingOffer(user, patch = {}) {
+  requireDb();
+  requireUser(user);
+  requireEnabled('bookings', 'Paid 1:1 bookings are switched off right now.');
+  const c = cfg();
+  let price = Math.round(Number(patch.price) || 0);
+  if (price > 0) price = Math.min(c.maxPrice, Math.max(c.minPrice, price));
+  const enabled = Boolean(patch.enabled);
+  if (enabled && price <= 0) {
+    throw new AuthError('price', 'Set a price above zero before turning bookings on.', 400);
+  }
+  const offer = await socialStore.putBookingOffer(user.id, {
+    enabled,
+    price,
+    currency: c.currency,
+    blurb: String(patch.blurb ?? '').trim().slice(0, 200),
+    contact: String(patch.contact ?? '').trim().slice(0, 120),
+  });
+  return { offer };
+}
+
+async function createBooking(user, { sellerId, note } = {}) {
+  requireDb();
+  requireUser(user);
+  requireEnabled('bookings', 'Paid 1:1 bookings are switched off right now.');
+  const id = Number(sellerId);
+  if (!Number.isInteger(id) || id <= 0) {
+    throw new AuthError('seller', 'Pick someone to book.', 400);
+  }
+  if (id === user.id) {
+    throw new AuthError('self', 'You cannot book yourself.', 400);
+  }
+  const seller = await socialStore.getCreator(id, user.id);
+  if (!seller) throw new AuthError('not-found', 'That account does not exist.', 404);
+  if (seller.banned) throw new AuthError('banned', 'That account is unavailable.', 403);
+  const offer = await socialStore.getBookingOffer(id);
+  if (!offer.enabled || offer.price <= 0) {
+    throw new AuthError('bookings-off', 'That person is not taking 1:1 bookings.', 409);
+  }
+  const booking = await socialStore.insertBooking({
+    sellerId: id,
+    sellerUsername: seller.username,
+    buyerId: user.id,
+    buyerUsername: user.username,
+    price: offer.price,
+    currency: offer.currency,
+    note: String(note ?? '').trim().slice(0, 200),
+  });
+  return { booking };
+}
+
+/** Contact details are only visible to the two participants, and only after payment. */
+function sanitizeBooking(booking, viewerId) {
+  const viewerIsSeller = booking.sellerId === viewerId;
+  const settled = ['paid', 'completed'].includes(booking.status);
+  return {
+    ...booking,
+    role: viewerIsSeller ? 'seller' : 'buyer',
+    sellerContact: settled ? booking.sellerContact : null,
+    buyerPhone: viewerIsSeller && settled ? booking.buyerPhone : null,
+  };
+}
+
+async function listBookings(user, { role, page, size } = {}) {
+  requireDb();
+  requireUser(user);
+  const result = await socialStore.listBookingsForAccount(user.id, { role, page, size });
+  return {
+    ...result,
+    items: result.items.map((booking) => sanitizeBooking(booking, user.id)),
+  };
+}
+
+async function bookingDetail(user, id) {
+  requireDb();
+  requireUser(user);
+  const booking = await socialStore.getBooking(id);
+  if (!booking || (booking.sellerId !== user.id && booking.buyerId !== user.id)) {
+    throw new AuthError('not-found', 'That booking does not exist.', 404);
+  }
+  return { booking: sanitizeBooking(booking, user.id) };
+}
+
+async function completeBooking(user, id) {
+  requireDb();
+  requireUser(user);
+  const booking = await socialStore.getBooking(id);
+  if (!booking || (booking.sellerId !== user.id && booking.buyerId !== user.id)) {
+    throw new AuthError('not-found', 'That booking does not exist.', 404);
+  }
+  if (booking.status !== 'paid') {
+    throw new AuthError('not-paid', 'Only a paid booking can be completed.', 409);
+  }
+  const updated = await socialStore.completeBooking(booking.id);
+  return { booking: sanitizeBooking(updated, user.id) };
+}
+
+async function cancelBooking(user, id) {
+  requireDb();
+  requireUser(user);
+  const booking = await socialStore.getBooking(id);
+  if (!booking || booking.buyerId !== user.id) {
+    throw new AuthError('not-found', 'That booking does not exist.', 404);
+  }
+  const cancelled = await socialStore.cancelBooking(booking.id, user.id);
+  if (!cancelled) {
+    throw new AuthError('not-pending', 'Only a pending booking can be cancelled.', 409);
+  }
+  return { booking: sanitizeBooking(await socialStore.getBooking(booking.id), user.id) };
+}
+
 // ── Rooms ────────────────────────────────────────────────────────────────────
 
 async function createRoom(user, input = {}) {
@@ -1119,6 +1482,22 @@ async function createRoom(user, input = {}) {
   let price = Math.round(Number(input.price) || 0);
   if (price > 0) price = Math.min(c.maxPrice, Math.max(c.minPrice, price));
 
+  // Circle live rooms are private to the group and free to its members.
+  let circleId = null;
+  if (input.circleId != null && input.circleId !== '') {
+    circleId = Number(input.circleId);
+    if (!Number.isInteger(circleId) || circleId <= 0) {
+      throw new AuthError('circle', 'That circle does not exist.', 400);
+    }
+    if (!c.circles) {
+      throw new AuthError('circles-disabled', 'Circles are switched off right now.', 409);
+    }
+    if (!(await socialStore.isCircleMember(circleId, user.id))) {
+      throw new AuthError('not-member', 'Join that circle before going live in it.', 403);
+    }
+    price = 0;
+  }
+
   return socialStore.insertRoom({
     title,
     kind,
@@ -1128,6 +1507,7 @@ async function createRoom(user, input = {}) {
     currency: c.currency,
     isAdult,
     maxParticipants: Number(input.max) || (kind === 'conference' ? 8 : 6),
+    circleId,
   });
 }
 
@@ -1154,6 +1534,23 @@ async function roomAccess(user, room) {
   if (room.status !== 'live') return { entitled: false, canEnter: false, reason: 'room-ended' };
   if (room.isAdult && !isAdultAllowed(user)) {
     return { entitled: false, canEnter: false, reason: 'adult-only' };
+  }
+  // A paid 1:1 booking room is for the two people on the booking, nobody else.
+  if (room.bookingId) {
+    const booking = await socialStore.getBooking(room.bookingId);
+    const participant =
+      booking && (booking.sellerId === user.id || booking.buyerId === user.id);
+    if (!participant || !['paid', 'completed'].includes(booking.status)) {
+      return { entitled: false, canEnter: false, reason: 'booking-only' };
+    }
+    return { entitled: true, canEnter: true };
+  }
+  // Circle rooms are private to the friend group.
+  if (room.circleId) {
+    const member = await socialStore.isCircleMember(room.circleId, user.id);
+    return member
+      ? { entitled: true, canEnter: true }
+      : { entitled: false, canEnter: false, reason: 'not-member' };
   }
   if (room.hostId === user.id) return { entitled: true, canEnter: true };
   if (room.price <= 0) return { entitled: true, canEnter: true };
@@ -1222,6 +1619,23 @@ module.exports = {
   // wallet
   wallet,
   withdraw,
+  // friend circles
+  createCircle,
+  circles,
+  circle,
+  addCircleMember,
+  removeCircleMember,
+  joinCircle,
+  circleFeed,
+  circleRooms,
+  // paid 1:1 bookings
+  myBookingOffer,
+  updateBookingOffer,
+  createBooking,
+  listBookings,
+  bookingDetail,
+  completeBooking,
+  cancelBooking,
   // rooms
   createRoom,
   rooms,

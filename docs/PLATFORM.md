@@ -35,6 +35,8 @@ Settings docs (all edited through `PUT /api/admin/settings`):
   "enabled": true,       // master switch for all paid content
   "social": true,        // posts/feed
   "groups": true,        // group calls + conferences
+  "circles": true,       // private friend circles (feed + live rooms)
+  "bookings": true,      // paid 1:1 bookings (order + private room)
   "adult": true,         // 18+ content allowed at all
   "commissionRate": 15,  // 0–50, percent the platform keeps
   "minPrice": 5,         // smallest price a creator may set (KES)
@@ -72,7 +74,7 @@ KES 1 prompt to prove it end to end.
 
 ```jsonc
 commerce: {
-  enabled, social, groups, adult, commissionRate, minPrice, maxPrice, currency,
+  enabled, social, groups, circles, bookings, adult, commissionRate, minPrice, maxPrice, currency,
   mpesaReady: false,   // credentials + shortcode + passkey all present
 }
 ```
@@ -87,8 +89,9 @@ ignored (the stored value wins), so a masked value round-trips safely.
 ```sql
 posts(id, account_id, username, type, caption, media_key, link_url,
       price DECIMAL(10,2), currency, is_adult, status, views, likes_n, comments_n,
-      purchases, access_minutes INT UNSIGNED, created_at)
+      purchases, access_minutes INT UNSIGNED, circle_id BIGINT UNSIGNED NULL, created_at)
                                                        -- access_minutes: timed-access window in minutes (≤1440)
+                                                       -- circle_id: private friend-circle post (free to members)
 post_access(account_id, post_id, charge_id, expires_at, created_at,
             PRIMARY KEY(account_id, post_id))        -- timed entitlement rows
 post_likes(post_id, account_id, created_at, PRIMARY KEY(post_id, account_id))
@@ -100,18 +103,26 @@ charges(id, purpose, ref_id, buyer_account_id, buyer_username, payee_account_id,
 wallets(account_id PK, balance, lifetime_in, lifetime_out, updated_at)
 wallet_entries(id, account_id, amount, kind, status, charge_id, memo, created_at)
 rooms(id, slug UNIQUE, title, kind, host_account_id, host_username, price,
-      currency, is_adult, max_participants, status, created_at, ended_at)
+      currency, is_adult, max_participants, status, circle_id BIGINT UNSIGNED NULL,
+      booking_id BIGINT UNSIGNED NULL, created_at, ended_at)
 follows(follower_id, creator_id, created_at, PRIMARY KEY(follower_id, creator_id))
 creator_subs(account_id PK, enabled, price, currency, period_days, perk, updated_at)
 subscriptions(id, subscriber_id, creator_id, status, price, currency, period_days,
               charge_id, started_at, expires_at, canceled_at,
               UNIQUE(subscriber_id, creator_id))
+circles(id, name, description, owner_account_id, owner_username, invite_code UNIQUE, created_at)
+circle_members(circle_id, account_id, username, role, joined_at,
+               PRIMARY KEY(circle_id, account_id))
+booking_offers(account_id PK, enabled, price, currency, blurb, contact, updated_at)
+bookings(id, seller_account_id, seller_username, buyer_account_id, buyer_username,
+         price, currency, note, status, charge_id, room_slug, created_at, paid_at, completed_at)
 ```
 
 * `charges` is the payment instrument for **everything new** (purpose:
-  `post` | `room` | `sub` | `premium`) — entitlement = a `paid` charge for
+  `post` | `room` | `sub` | `booking` | `premium`) — entitlement = a `paid` charge for
   that `ref_id` and buyer. A `sub` charge points at the creator account and
-  carries the quoted `period_days`.
+  carries the quoted `period_days`. A `booking` charge is buyer-only, settles
+  the 1:1 order, credits the seller net, and creates a private two-person room.
 * A creator decides whether subscriptions are off, free, or paid
   (`creator_subs`). An active `subscriptions` row unlocks every paid post by
   that creator; rooms and platform premium stay charge-only.
@@ -152,7 +163,7 @@ subscriptions(id, subscriber_id, creator_id, status, price, currency, period_day
 | GET | `/api/posts/mine` | `?page&size` | same, own posts incl. hidden |
 | GET | `/api/posts/:id` | | `{ post: Post }` (counts a view) |
 | GET | `/api/posts/:id/media` | `?t=<claim>` for paid media | binary, or 401/402 JSON |
-| POST | `/api/posts` | `{ caption, price, isAdult, type, mediaKey?, linkUrl? }` | 201 `{ post }` |
+| POST | `/api/posts` | `{ caption, price, isAdult, type, mediaKey?, linkUrl?, accessMinutes?, circleId? }` | 201 `{ post }` |
 | DELETE | `/api/posts/:id` | | 204 (owner) |
 | POST | `/api/posts/:id/like` | `{ liked: boolean }` | `{ liked, likes }` |
 | GET | `/api/posts/:id/comments` | | `{ items: Comment[] }` |
@@ -165,6 +176,7 @@ interface Post {
   id: number; creatorId: number; creatorName: string; creatorCountry: string;
   type: 'image' | 'video' | 'link' | 'text';
   caption: string;
+  circleId?: number | null;  // private friend-circle post
   /** Timed access window in minutes (1–1440). New paid posts always carry one. */
   accessMinutes?: number | null;
   mediaUrl: string | null;   // `/api/posts/<id>/media` (+ `?t=` when paid) when the viewer may see it, else null
@@ -214,12 +226,12 @@ later.
 
 | Method | Path | Body | → |
 | --- | --- | --- | --- |
-| POST | `/api/charges` | `{ purpose: 'post'\|'room'\|'sub', refId, phone }` | 201 `{ charge }` |
+| POST | `/api/charges` | `{ purpose: 'post'\|'room'\|'sub'\|'booking', refId, phone }` | 201 `{ charge }` |
 | GET | `/api/charges/:id` | | `{ charge }` (owner only — poll every 3 s) |
 
 ```ts
 interface Charge {
-  id: number; purpose: 'post' | 'room' | 'sub' | 'premium'; refId: number;
+  id: number; purpose: 'post' | 'room' | 'sub' | 'booking' | 'premium'; refId: number;
   amount: number; currency: string; commission: number; net: number;
   status: 'pending' | 'paid' | 'failed' | 'expired';
   phone: string; mpesaRef: string | null; checkoutRequestId: string | null;
@@ -255,7 +267,9 @@ interface Room {
   hostId: number; hostName: string;
   price: number; currency: string;
   isAdult: boolean; maxParticipants: number;
-  status: 'live' | 'ended'; participants: number; createdAt: string;
+  status: 'live' | 'ended'; participants: number;
+  circleId?: number | null; bookingId?: number | null;
+  createdAt: string;
 }
 ```
 
@@ -263,7 +277,7 @@ interface Room {
 
 | C→S | payload | S→C replies |
 | --- | --- | --- |
-| `room:create` | `{ title, price, isAdult, max, kind }` | `room:created { room }` |
+| `room:create` | `{ title, price, isAdult, max, kind, circleId? }` | `room:created { room }` |
 | `room:enter` | `{ slug }` | `room:joined { room, self, peers: [{id, username, country}] }` |
 | `room:signal` | `{ slug, to, kind, payload }` | `room:signal { from, kind, payload }` (relay) |
 | `room:leave` | `{ slug }` | `room:state` broadcast |
@@ -274,10 +288,44 @@ Broadcasts: `room:state { slug, participants: [{id, username, country}], count }
 
 `room:enter` failure codes: `payment-required` (no paid charge — client opens
 the pay sheet), `adult-only` (under 18 or adult content switched off),
-`room-full`, `room-ended`, `unauthorized`, `groups-disabled`.
+`room-full`, `room-ended`, `unauthorized`, `groups-disabled`, `not-member`
+(circle room), `booking-only` (paid 1:1 room).
 Media relay: each client runs one `Peer` per remote id. The relay starts recording
 immediately and sends slices over `room:signal`; the initiator rule is retained
 for compatibility but the relay needs no offer/answer handshake.
+
+### Friend circles
+
+Private groups (owner + flat members). Circle posts are free to members and
+never appear on the public feed. Circle live rooms are private and free.
+
+| Method | Path | Body | → |
+| --- | --- | --- | --- |
+| GET | `/api/circles` | | `{ items: Circle[] }` (my circles) |
+| POST | `/api/circles` | `{ name, description? }` | 201 `{ circle }` |
+| POST | `/api/circles/join` | `{ code }` | `{ circle, joined }` |
+| GET | `/api/circles/:id` | | `{ circle, members, viewer }` |
+| POST | `/api/circles/:id/members` | `{ username }` | 201 `{ circle, members }` (owner) |
+| DELETE | `/api/circles/:id/members/:accountId` | | `{ circle, members }` (owner removes / self leaves) |
+| GET | `/api/circles/:id/posts` | `?page&size&adult=` | `{ items: Post[], total, ... }` |
+| GET | `/api/circles/:id/rooms` | | `{ items: Room[] }` (live) |
+
+### Paid 1:1 bookings
+
+A creator sets an offer (price + blurb + private contact). A buyer creates a
+pending booking, pays via STK `purpose: 'booking'`, and settlement marks the
+booking paid, credits the seller net, and creates a private two-person room.
+Contact details are revealed only to the two participants after payment.
+
+| Method | Path | Body | → |
+| --- | --- | --- | --- |
+| GET | `/api/me/booking` | | `{ offer }` (seller's own offer, includes contact) |
+| PUT | `/api/me/booking` | `{ enabled, price, blurb, contact }` | `{ offer }` |
+| GET | `/api/bookings` | `?role=all\|buyer\|seller&page&size` | `{ items: Booking[], total, ... }` |
+| POST | `/api/bookings` | `{ sellerId, note? }` | 201 `{ booking }` |
+| GET | `/api/bookings/:id` | | `{ booking }` (participant-only) |
+| POST | `/api/bookings/:id/complete` | | `{ booking }` |
+| POST | `/api/bookings/:id/cancel` | | `{ booking }` (buyer, pending only) |
 
 ---
 
@@ -298,6 +346,8 @@ for compatibility but the relay needs no offer/answer handshake.
 | GET | `/api/admin/rooms?status=` | `{ items }` — `''` / `all` = every status |
 | GET | `/api/admin/rooms/:id` | the room, its live roster (`rt_roomlive`) and its takings |
 | PATCH | `/api/admin/rooms/:id` | `{ status: 'live'\|'ended' }` — ending a room closes it live |
+| GET | `/api/admin/circles?page=&size=` | every friend circle + member count |
+| GET | `/api/admin/bookings?status=&page=&size=` | every paid 1:1 booking/order |
 | GET | `/api/admin/earnings` | `{ gross, commission, net, paid, pending, failed, byDay: [{day,count,gross,commission}], withdrawals: [{id,username,amount,phone,status,createdAt}] }` |
 | GET | `/api/admin/wallets` | `{ items: Wallet[] }` |
 | POST | `/api/admin/wallets/adjust` | `{ accountId, amount, memo }` → `{ wallet }` |

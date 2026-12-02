@@ -951,6 +951,213 @@ app.get('/api/rooms/:slug', readLimiter, async (req, res) => {
   }
 });
 
+// ── Friend circles ───────────────────────────────────────────────────────────
+
+/** GET /api/circles (Bearer) → the circles this account belongs to. */
+app.get('/api/circles', readLimiter, async (req, res) => {
+  try {
+    const user = await requireUser(req, res);
+    if (!user) return undefined;
+    res.set('Cache-Control', 'no-store').json(await commerce.circles(user));
+  } catch (err) {
+    sendAuthError(res, err);
+  }
+  return undefined;
+});
+
+/** POST /api/circles (Bearer) { name, description? } → create a circle. */
+app.post('/api/circles', contentLimiter, async (req, res) => {
+  try {
+    const user = await requireUser(req, res);
+    if (!user) return undefined;
+    res.status(201).json(await commerce.createCircle(user, req.body || {}));
+  } catch (err) {
+    sendAuthError(res, err);
+  }
+  return undefined;
+});
+
+/** POST /api/circles/join (Bearer) { code } → redeem an invite. */
+app.post('/api/circles/join', contentLimiter, async (req, res) => {
+  try {
+    const user = await requireUser(req, res);
+    if (!user) return undefined;
+    res.json(await commerce.joinCircle(user, req.body || {}));
+  } catch (err) {
+    sendAuthError(res, err);
+  }
+  return undefined;
+});
+
+/** GET /api/circles/:id (Bearer) → circle, members, viewer role. */
+app.get('/api/circles/:id', readLimiter, async (req, res) => {
+  try {
+    const user = await requireUser(req, res);
+    if (!user) return undefined;
+    res.set('Cache-Control', 'no-store').json(await commerce.circle(user, Number(req.params.id)));
+  } catch (err) {
+    sendAuthError(res, err);
+  }
+  return undefined;
+});
+
+/** POST /api/circles/:id/members (Bearer) { username } — owner only. */
+app.post('/api/circles/:id/members', contentLimiter, async (req, res) => {
+  try {
+    const user = await requireUser(req, res);
+    if (!user) return undefined;
+    res.status(201).json(
+      await commerce.addCircleMember(user, Number(req.params.id), req.body || {}),
+    );
+  } catch (err) {
+    sendAuthError(res, err);
+  }
+  return undefined;
+});
+
+/** DELETE /api/circles/:id/members/:accountId — owner removes, member leaves. */
+app.delete('/api/circles/:id/members/:accountId', contentLimiter, async (req, res) => {
+  try {
+    const user = await requireUser(req, res);
+    if (!user) return undefined;
+    res.json(
+      await commerce.removeCircleMember(user, Number(req.params.id), Number(req.params.accountId)),
+    );
+  } catch (err) {
+    sendAuthError(res, err);
+  }
+  return undefined;
+});
+
+/** GET /api/circles/:id/posts (Bearer) → the circle's private feed. */
+app.get('/api/circles/:id/posts', readLimiter, async (req, res) => {
+  try {
+    const user = await requireUser(req, res);
+    if (!user) return undefined;
+    const { page, size, adult } = req.query || {};
+    res.set('Cache-Control', 'no-store').json(
+      await commerce.circleFeed(user, Number(req.params.id), {
+        page,
+        size,
+        adult: adult === '1' || adult === 'true',
+      }),
+    );
+  } catch (err) {
+    sendAuthError(res, err);
+  }
+  return undefined;
+});
+
+/** GET /api/circles/:id/rooms (Bearer) → live rooms inside the circle. */
+app.get('/api/circles/:id/rooms', readLimiter, async (req, res) => {
+  try {
+    const user = await requireUser(req, res);
+    if (!user) return undefined;
+    const result = await commerce.circleRooms(user, Number(req.params.id));
+    res.set('Cache-Control', 'no-store').json({
+      items: await realtime.withCounts(result.items),
+    });
+  } catch (err) {
+    sendAuthError(res, err);
+  }
+  return undefined;
+});
+
+// ── Paid 1:1 bookings ────────────────────────────────────────────────────────
+
+/** GET /api/me/booking (Bearer) → the seller's own offer (contact included). */
+app.get('/api/me/booking', readLimiter, async (req, res) => {
+  try {
+    const user = await requireUser(req, res);
+    if (!user) return undefined;
+    res.set('Cache-Control', 'no-store').json(await commerce.myBookingOffer(user));
+  } catch (err) {
+    sendAuthError(res, err);
+  }
+  return undefined;
+});
+
+/** PUT /api/me/booking (Bearer) { enabled, price, blurb, contact } */
+app.put('/api/me/booking', contentLimiter, async (req, res) => {
+  try {
+    const user = await requireUser(req, res);
+    if (!user) return undefined;
+    res.json(await commerce.updateBookingOffer(user, req.body || {}));
+  } catch (err) {
+    sendAuthError(res, err);
+  }
+  return undefined;
+});
+
+/** GET /api/bookings (Bearer) → my orders as buyer and seller. */
+app.get('/api/bookings', readLimiter, async (req, res) => {
+  try {
+    const user = await requireUser(req, res);
+    if (!user) return undefined;
+    const { role, page, size } = req.query || {};
+    res.set('Cache-Control', 'no-store').json(
+      await commerce.listBookings(user, {
+        role: typeof role === 'string' ? role : 'all',
+        page,
+        size,
+      }),
+    );
+  } catch (err) {
+    sendAuthError(res, err);
+  }
+  return undefined;
+});
+
+/** POST /api/bookings (Bearer) { sellerId, note? } → a pending order. */
+app.post('/api/bookings', contentLimiter, async (req, res) => {
+  try {
+    const user = await requireUser(req, res);
+    if (!user) return undefined;
+    res.status(201).json(await commerce.createBooking(user, req.body || {}));
+  } catch (err) {
+    sendAuthError(res, err);
+  }
+  return undefined;
+});
+
+/** GET /api/bookings/:id (Bearer) → one order; contact only after payment. */
+app.get('/api/bookings/:id', readLimiter, async (req, res) => {
+  try {
+    const user = await requireUser(req, res);
+    if (!user) return undefined;
+    res.set('Cache-Control', 'no-store').json(
+      await commerce.bookingDetail(user, Number(req.params.id)),
+    );
+  } catch (err) {
+    sendAuthError(res, err);
+  }
+  return undefined;
+});
+
+/** POST /api/bookings/:id/complete (Bearer) → mark a paid order done. */
+app.post('/api/bookings/:id/complete', contentLimiter, async (req, res) => {
+  try {
+    const user = await requireUser(req, res);
+    if (!user) return undefined;
+    res.json(await commerce.completeBooking(user, Number(req.params.id)));
+  } catch (err) {
+    sendAuthError(res, err);
+  }
+  return undefined;
+});
+
+/** POST /api/bookings/:id/cancel (Bearer) → buyer cancels a pending order. */
+app.post('/api/bookings/:id/cancel', contentLimiter, async (req, res) => {
+  try {
+    const user = await requireUser(req, res);
+    if (!user) return undefined;
+    res.json(await commerce.cancelBooking(user, Number(req.params.id)));
+  } catch (err) {
+    sendAuthError(res, err);
+  }
+  return undefined;
+});
+
 // ── Admin dashboard ──────────────────────────────────────────────────────────
 
 /**
@@ -1172,6 +1379,26 @@ app.get('/api/admin/rooms', adminLimiter, adminRoute(async (identity, req, res) 
 /** PATCH /api/admin/rooms/:id { status: 'live'|'ended' } → closes it live. */
 app.patch('/api/admin/rooms/:id', adminLimiter, adminRoute(async (identity, req, res) => {
   res.json(await admin.updateRoom(identity, Number(req.params.id), req.body || {}, roomsFacade));
+}));
+
+/** GET /api/admin/circles?page=&size= → every friend circle + member count. */
+app.get('/api/admin/circles', adminLimiter, adminRoute(async (identity, req, res) => {
+  const { page, size } = req.query || {};
+  res.set('Cache-Control', 'no-store').json(
+    await admin.listCircles({ page: Number(page), size: Number(size) }),
+  );
+}));
+
+/** GET /api/admin/bookings?status=&page=&size= → every paid 1:1 order. */
+app.get('/api/admin/bookings', adminLimiter, adminRoute(async (identity, req, res) => {
+  const { status, page, size } = req.query || {};
+  res.set('Cache-Control', 'no-store').json(
+    await admin.listBookings({
+      status: typeof status === 'string' ? status : '',
+      page: Number(page),
+      size: Number(size),
+    }),
+  );
 }));
 
 /** GET /api/admin/earnings?days= → gross, the house cut, wallets, payouts. */

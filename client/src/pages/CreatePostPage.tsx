@@ -14,8 +14,9 @@ import type { Post } from '../types/social';
 import { SocialError, createPost, formatKes, netOf, uploadMedia } from '../lib/social';
 import { accessLabel } from '../lib/duration';
 import { Link, navigate } from '../lib/router';
-import { AlertIcon, CheckIcon, LockIcon, SpinnerIcon } from '../components/icons';
+import { AlertIcon, CamIcon, CheckIcon, LockIcon, SpinnerIcon } from '../components/icons';
 import HeroBanner from '../components/HeroBanner';
+import CameraCapture from '../components/CameraCapture';
 
 type Kind = Post['type'];
 const MAX_CAPTION = 2000;
@@ -56,6 +57,9 @@ export default function CreatePostPage({
   const [isAdult, setIsAdult] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
+  const [cameraOpen, setCameraOpen] = useState(false);
+  /** When set, the post goes to a private friend circle and is free. */
+  const [circleId, setCircleId] = useState<number | null>(null);
   const [stage, setStage] = useState<'upload' | 'publish' | 'done' | null>(null);
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [serverError, setServerError] = useState<string | null>(null);
@@ -79,8 +83,15 @@ export default function CreatePostPage({
     [],
   );
 
+  // `/create?circle=12` — the circle page links here with its id.
+  useEffect(() => {
+    const raw = new URLSearchParams(window.location.search).get('circle');
+    const parsed = Number(raw);
+    if (Number.isInteger(parsed) && parsed > 0) setCircleId(parsed);
+  }, []);
+
   const commerce = config.commerce;
-  const price = Math.max(0, Math.round(Number(priceRaw) || 0));
+  const price = circleId ? 0 : Math.max(0, Math.round(Number(priceRaw) || 0));
   const { commission, net } = netOf(price, commerce.commissionRate);
   const canAck = Boolean(
     commerce.adult && account && Number(account.profile?.age) >= 18 && !adultOk,
@@ -91,6 +102,14 @@ export default function CreatePostPage({
     setFile(chosen);
     setFieldError(null);
     swapPreview(chosen ? URL.createObjectURL(chosen) : null);
+  }
+
+  /** A still or clip from the in-app camera behaves exactly like a picked file. */
+  function acceptCapture(captured: File, capturedKind: 'image' | 'video') {
+    if (capturedKind !== type) setType(capturedKind);
+    setFile(captured);
+    setFieldError(null);
+    swapPreview(URL.createObjectURL(captured));
   }
 
   /** Every rule the server would also enforce, checked before any upload. */
@@ -148,6 +167,7 @@ export default function CreatePostPage({
         ...(mediaKey ? { mediaKey } : {}),
         ...(type === 'link' ? { linkUrl: linkUrl.trim() } : {}),
         ...(price > 0 ? { accessMinutes } : {}),
+        ...(circleId ? { circleId } : {}),
       });
       setStage('done');
       // A beat of "Published" so the button press does not feel swallowed.
@@ -261,11 +281,23 @@ export default function CreatePostPage({
           <input
             id="post-file"
             type="file"
-            accept={type === 'image' ? 'image/*' : 'video/mp4'}
+            accept={type === 'image' ? 'image/*' : 'video/*'}
             disabled={busy}
             onChange={pickFile}
             className="block w-full text-xs text-muted file:mr-3 file:cursor-pointer file:rounded-xl file:border-0 file:bg-white/10 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-ink hover:file:bg-white/15"
           />
+          <button
+            type="button"
+            className="btn btn-ghost mt-2 px-3 py-2 text-xs"
+            disabled={busy}
+            onClick={() => setCameraOpen(true)}
+          >
+            <CamIcon className="h-4 w-4" /> Use camera
+          </button>
+          <p className="mt-1.5 text-xs leading-relaxed text-muted">
+            Upload from your device, or shoot right here — the camera is enhanced for a cleaner
+            studio look, and phones can switch between front and rear lenses.
+          </p>
           {file && (
             <p className="mt-1.5 truncate text-xs text-muted">
               {file.name} · {(file.size / (1024 * 1024)).toFixed(1)} MB
@@ -333,6 +365,12 @@ export default function CreatePostPage({
       </div>
 
       {/* ── Price + fee preview ─────────────────────────────────────────── */}
+      {circleId ? (
+        <p className="rounded-xl border border-ok/30 bg-ok/10 px-4 py-3 text-xs leading-relaxed text-ok">
+          This post goes to your circle and is free for its members — circle posts are never
+          paywalled.
+        </p>
+      ) : (
       <div>
         <label className="label" htmlFor="post-price">
           Price (KES)
@@ -375,6 +413,7 @@ export default function CreatePostPage({
           </p>
         </div>
       </div>
+      )}
 
       {/* ── Access window (paid content) ───────────────────────────────── */}
       {price > 0 && (
@@ -494,6 +533,13 @@ export default function CreatePostPage({
           Cancel
         </Link>
       </div>
+
+      <CameraCapture
+        open={cameraOpen}
+        kind={type === 'video' ? 'video' : 'image'}
+        onClose={() => setCameraOpen(false)}
+        onCapture={acceptCapture}
+      />
     </form>
   );
 }
