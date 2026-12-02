@@ -1178,28 +1178,92 @@ async function updateAccountProfile(username, profile) {
     err.code = 'DB_UNAVAILABLE';
     throw err;
   }
+  const oldName = String(username || '');
+  const newName = String(profile.username || '');
+  const renaming = oldName.toLowerCase() !== newName.toLowerCase();
+
+  let conn;
   try {
-    await pool.query(
-      `UPDATE accounts
-          SET username = ?, age = ?, gender = ?, country = ?, preferred_genders = ?,
-              age_min = ?, age_max = ?, last_seen = NOW()
-        WHERE username = ?`,
-      [
-        profile.username,
-        profile.age,
-        profile.gender,
-        profile.country,
-        JSON.stringify(profile.preferredGenders ?? ['any']),
-        profile.ageMin ?? 18,
-        profile.ageMax ?? 99,
-        username,
-      ],
-    );
+    if (renaming) {
+      // Resolve id first so denormalized tables can be updated by account id.
+      const [rows] = await pool.query(
+        'SELECT id FROM accounts WHERE username = ? LIMIT 1',
+        [oldName],
+      );
+      const accountId = Number(rows[0]?.id);
+      if (!accountId) return null;
+
+      conn = await pool.getConnection();
+      await conn.beginTransaction();
+      await conn.query(
+        `UPDATE accounts
+            SET username = ?, age = ?, gender = ?, country = ?, preferred_genders = ?,
+                age_min = ?, age_max = ?, last_seen = NOW()
+          WHERE id = ?`,
+        [
+          newName,
+          profile.age,
+          profile.gender,
+          profile.country,
+          JSON.stringify(profile.preferredGenders ?? ['any']),
+          profile.ageMin ?? 18,
+          profile.ageMax ?? 99,
+          accountId,
+        ],
+      );
+
+      // Keep denormalized display names in sync so the rename is visible
+      // everywhere, not just on the account row.
+      const renames = [
+        ['UPDATE posts SET username = ? WHERE account_id = ?', [newName, accountId]],
+        ['UPDATE post_comments SET username = ? WHERE account_id = ?', [newName, accountId]],
+        ['UPDATE rooms SET host_username = ? WHERE host_account_id = ?', [newName, accountId]],
+        ['UPDATE charges SET buyer_username = ? WHERE buyer_account_id = ?', [newName, accountId]],
+        ['UPDATE charges SET payee_username = ? WHERE payee_account_id = ?', [newName, accountId]],
+        ['UPDATE bookings SET seller_username = ? WHERE seller_account_id = ?', [newName, accountId]],
+        ['UPDATE bookings SET buyer_username = ? WHERE buyer_account_id = ?', [newName, accountId]],
+        ['UPDATE circles SET owner_username = ? WHERE owner_account_id = ?', [newName, accountId]],
+        ['UPDATE circle_members SET username = ? WHERE account_id = ?', [newName, accountId]],
+        ['UPDATE rt_roomlive SET username = ? WHERE account_id = ?', [newName, accountId]],
+        // Legacy / non-id-keyed tables.
+        ['UPDATE profiles SET username = ? WHERE username = ?', [newName, oldName]],
+        ['UPDATE payments SET username = ? WHERE username = ?', [newName, oldName]],
+      ];
+      for (const [sql, params] of renames) {
+        try {
+          await conn.query(sql, params);
+        } catch (err) {
+          // A legacy table may be absent on an old install; don't block rename.
+          if (err.code !== 'ER_NO_SUCH_TABLE') throw err;
+        }
+      }
+      await conn.commit();
+    } else {
+      await pool.query(
+        `UPDATE accounts
+            SET username = ?, age = ?, gender = ?, country = ?, preferred_genders = ?,
+                age_min = ?, age_max = ?, last_seen = NOW()
+          WHERE username = ?`,
+        [
+          newName,
+          profile.age,
+          profile.gender,
+          profile.country,
+          JSON.stringify(profile.preferredGenders ?? ['any']),
+          profile.ageMin ?? 18,
+          profile.ageMax ?? 99,
+          oldName,
+        ],
+      );
+    }
   } catch (err) {
+    if (conn) await conn.rollback().catch(() => undefined);
     if (err.code === 'ER_DUP_ENTRY') err.code = 'DUPLICATE';
     throw err;
+  } finally {
+    if (conn) conn.release();
   }
-  return findAccount(profile.username);
+  return findAccount(newName);
 }
 
 /** Record a login so `last_seen` reflects real activity. */

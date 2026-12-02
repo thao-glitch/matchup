@@ -542,6 +542,11 @@ async function saveProfile(token, profile) {
       account.profile = clean;
       memoryAccounts.set(clean.username.toLowerCase(), account);
     }
+    for (const session of memorySessions.values()) {
+      if (String(session.username || '').toLowerCase() === previousName.toLowerCase()) {
+        session.username = clean.username;
+      }
+    }
   }
 
   return { user: toUser({ ...updated, username: clean.username, profile: clean }) };

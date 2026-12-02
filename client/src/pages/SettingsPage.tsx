@@ -10,9 +10,9 @@
  * "un-acknowledge" API — the flag only ever says *this device* has been told,
  * so the card reflects that state and stops there.
  */
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { PageProps } from '../shell/pageProps';
-import { signOutAccount } from '../lib/auth';
+import { AuthError, saveAccountProfile, signOutAccount } from '../lib/auth';
 import { Link, navigate } from '../lib/router';
 import { formatKes, removePhoto, SocialError, uploadPhoto, type PhotoKind } from '../lib/social';
 import { countryName } from '../lib/countries';
@@ -44,6 +44,10 @@ export default function SettingsPage({
   acknowledgeAdult,
 }: PageProps) {
   const [signingOut, setSigningOut] = useState(false);
+  const [usernameDraft, setUsernameDraft] = useState('');
+  const [nameBusy, setNameBusy] = useState(false);
+  const [nameError, setNameError] = useState<string | null>(null);
+  const [nameSaved, setNameSaved] = useState(false);
 
   // Profile photos — one shared busy flag so avatar and banner cannot be
   // swapped while the other request is still in flight.
@@ -51,6 +55,12 @@ export default function SettingsPage({
   const [photoError, setPhotoError] = useState<string | null>(null);
   const avatarInput = useRef<HTMLInputElement>(null);
   const bannerInput = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setUsernameDraft(account?.username ?? '');
+    setNameError(null);
+    setNameSaved(false);
+  }, [account?.username]);
 
   const commerce = config.commerce;
   const age = Number(account?.profile?.age);
@@ -114,6 +124,32 @@ export default function SettingsPage({
     }
   }
 
+  async function saveUsername(): Promise<void> {
+    if (!account || nameBusy) return;
+    const next = usernameDraft.trim();
+    if (!next) {
+      setNameError('Enter a username.');
+      return;
+    }
+    if (next === account.username) {
+      setNameSaved(true);
+      setNameError(null);
+      return;
+    }
+    setNameBusy(true);
+    setNameError(null);
+    setNameSaved(false);
+    try {
+      const user = await saveAccountProfile({ ...account.profile, username: next });
+      onAccountChange(user);
+      setNameSaved(true);
+    } catch (err) {
+      setNameError(err instanceof AuthError ? err.message : 'Could not change your username.');
+    } finally {
+      setNameBusy(false);
+    }
+  }
+
   return (
     <div className="space-y-5">
       {/* ── Account ──────────────────────────────────────────────────────── */}
@@ -163,9 +199,47 @@ export default function SettingsPage({
               />
             </dl>
 
-            <p className="mt-4 text-xs leading-relaxed text-muted">
-              These details were set in the video app's lobby — that is where you change them.
-            </p>
+            <div className="mt-4 rounded-xl border border-white/10 bg-surface-2/60 p-3.5">
+              <label className="label" htmlFor="settings-username">
+                Username
+              </label>
+              <div className="flex gap-2">
+                <input
+                  id="settings-username"
+                  className="field flex-1"
+                  maxLength={24}
+                  value={usernameDraft}
+                  onChange={(event) => {
+                    setUsernameDraft(event.target.value);
+                    setNameError(null);
+                    setNameSaved(false);
+                  }}
+                  placeholder="yourname"
+                />
+                <button
+                  type="button"
+                  className="btn btn-primary px-4"
+                  onClick={() => void saveUsername()}
+                  disabled={nameBusy}
+                >
+                  {nameBusy ? <SpinnerIcon className="h-4 w-4" /> : 'Save'}
+                </button>
+              </div>
+              <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
+                You can change your username whenever you want. Age, gender and country are set in
+                the video app lobby.
+              </p>
+              {nameError && (
+                <p className="mt-2 rounded-xl border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
+                  {nameError}
+                </p>
+              )}
+              {nameSaved && !nameError && (
+                <p className="mt-2 rounded-xl border border-ok/30 bg-ok/10 px-3 py-2 text-xs text-ok">
+                  Username saved.
+                </p>
+              )}
+            </div>
           </>
         )}
       </section>
