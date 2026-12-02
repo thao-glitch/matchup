@@ -132,30 +132,30 @@ ban & premium controls, and the audit trail of everything you did.
 
 ## 6. Payments (M-PESA)
 
-Two modes, switched from **`/admin` → Settings** — nothing is hard-coded and
+One mode, switched from **`/admin` → Settings** — nothing is hard-coded and
 nothing needs a redeploy.
 
-**Default: STK push (Daraja).** The lobby ships with an M-PESA panel driven
-entirely by Settings (price, premium length, wording, and the Daraja
-credentials). The buyer's phone prompts for the PIN and the callback settles
-it — nothing for you to approve by hand. The money lands in your Paybill's
-collection account, which you settle to your own M-PESA number on
-Safaricom's side — no business bank account needed. The **Test connection**
-button in Settings reports exactly which credential is still missing, and can
-fire a real KES 1 prompt at a phone to prove the whole path works.
+**STK push (Daraja).** The lobby ships with an M-PESA panel driven entirely by
+Settings (price, premium length, wording and the Daraja credentials). The
+buyer's phone prompts for the PIN and the callback settles it — nothing for you
+to approve by hand. The money lands in your Paybill's collection account, which
+you settle to your own M-PESA number on Safaricom's side — no business bank
+account needed. The **Test connection** button in Settings reports exactly
+which credential is still missing, and can fire a real KES 1 prompt at a phone
+to prove the whole path works.
 
-**Manual review mode.** No Daraja? Toggle **Manual payments** on in Settings
-and set the destination buyers send to (e.g. a Pochi la Biashara number).
-Every pay button then opens a pending charge and shows the buyer where to
-send the money; you confirm the SMS in **Earnings → Charges** and approve it
-in one tap. Approval takes the platform cut, credits the creator's wallet,
-and unlocks whatever was bought — exactly as an STK sale would. Payouts work
-the same: creators request in `/wallet`, you send the money by M-PESA and
-approve in **Earnings → Payout requests**. Nothing is automatic, which is the
-honest trade-off — use it until you have Daraja credentials.
+**Payouts are on demand.** A settled sale credits the creator's wallet with the
+net share (the platform keeps `commerce.commissionRate`, 15% by default).
+Creators request a withdrawal in `/wallet` **any time** — there is no weekly
+payout day. Send the money to their M-PESA number and approve the request in
+**Earnings → Payout requests**; rejecting refunds the reservation. The
+platform's share never enters the creator wallet: the split happens once, at
+settlement.
 
-Full walkthrough — including what to ask Safaricom for, and the Manual
-review steps in detail — in [docs/PAYMENTS.md](docs/PAYMENTS.md).
+Full walkthrough — including what to ask Safaricom for — in
+[docs/PAYMENTS.md](docs/PAYMENTS.md). Setting up **Google sign-in** is a
+client-ID paste in Settings → Google sign-in; the five-step console walkthrough
+is in the same document.
 
 ## 7. Move existing accounts over (optional, 3 min)
 

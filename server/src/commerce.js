@@ -7,7 +7,7 @@
  *     is computed in exactly one place, `split()`;
  *   • a viewer pays → `createCharge()` opens a row, fires the STK push, and
  *     `settle()` credits the creator's wallet exactly once, whoever asks
- *     first (callback, status poll, or the owner approving manually);
+ *     first (callback or status poll);
  *   • entitlement is never stored on the post — it is derived from a `paid`
  *     charge, so refunds/adjustments can never strand a viewer.
  *
@@ -882,17 +882,17 @@ async function createCharge(user, { purpose, refId, phone } = {}) {
     throw new AuthError('price', 'That item is free — nothing to pay for.', 400);
   }
 
-  const manual = Boolean(settings.get().commerce.manualEnabled);
+  // STK is the only rail — refuse before writing a row when Daraja is not set.
+  requireStk();
+
   // Reuse an open charge: a double-tap on Pay must not start two STK pushes.
-  // Manual review lasts longer than an STK prompt — a charge stays reusable
-  // for half an hour so a slow buyer does not open a second row.
+  // A prompt dies after 5 minutes, so the row is reusable for that long.
   const open = await socialStore.findOpenCharge({
     purpose,
     refId: Number(refId),
     buyerId: user.id,
-    windowMinutes: manual ? 30 : 5,
+    windowMinutes: 5,
   });
-  if (!manual) requireStk();
 
   let charge = open;
   if (!charge) {
@@ -913,13 +913,6 @@ async function createCharge(user, { purpose, refId, phone } = {}) {
       premiumDays: target.premiumDays ?? null,
       periodDays: target.periodDays ?? null,
     });
-  }
-
-  // Manual payment review: the charge stays pending with no STK push. The
-  // owner confirms the incoming M-PESA in /admin → Earnings; `settle()`
-  // applies the same split and entitlement the STK callback would.
-  if (manual) {
-    return { charge: await socialStore.getCharge(charge.id) };
   }
 
   try {
@@ -982,12 +975,8 @@ async function chargeStatus(user, id) {
       }
     }
     // Sweep anything past its expected lifetime so "pending" cannot linger
-    // forever. STK prompts die after 5 minutes; manual review gets half an
-    // hour (the same window the open-charge reuse uses).
-    const stale = settings.get().commerce.manualEnabled
-      ? ageExpired(charge, 30 * 60_000)
-      : ageExpired(charge);
-    if (stale) {
+    // forever — an STK prompt dies after five minutes.
+    if (ageExpired(charge)) {
       await socialStore.markChargeFailed(charge.id, { resultDesc: 'Request timed out', note: 'expired' });
       return { charge: await socialStore.getCharge(charge.id) };
     }
@@ -1083,15 +1072,17 @@ async function wallet(user) {
 }
 
 /**
- * Request a payout: the amount is reserved immediately (the balance can never
- * go negative) and the owner approves it from `/admin` → Earnings.
+ * Request a payout at any time: the amount is reserved the moment it is
+ * requested (the balance can never go negative), the owner sends it to the
+ * creator's M-PESA from `/admin` → Earnings, and a rejection refunds the hold.
+ * There is no weekly window — a settled sale is withdrawable immediately.
  */
 async function withdraw(user, { phone, amount } = {}) {
   requireDb();
   requireUser(user);
   const value = Math.round(Number(amount) || 0);
-  if (value < 100) {
-    throw new AuthError('amount', 'The minimum payout is KES 100.', 400);
+  if (value < 1) {
+    throw new AuthError('amount', 'Enter the amount you want to withdraw.', 400);
   }
   const normalized = mpesa.normalizePhone(phone);
   if (!mpesa.isValidPhone(normalized)) {

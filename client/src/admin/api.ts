@@ -351,14 +351,11 @@ export interface CommerceSettings {
   minPrice: number;
   maxPrice: number;
   currency: string;
-  /** Manual review mode — every charge waits for the owner's SMS approval. */
-  manualEnabled: boolean;
-  /** Where buyers are told to send the money (e.g. a Pochi number). */
-  manualDestination: string;
-  /** Free-text shown verbatim on the pay screen. */
-  manualInstructions: string;
-  /** Weekly payout day — 0 = Sunday ... 6 = Saturday. */
-  payoutDayOfWeek: number;
+}
+
+/** Sign-in beyond username + password. The client ID is public by design. */
+export interface AuthSettings {
+  googleClientId: string;
 }
 
 /** Secrets arrive masked as `••••••••`; writing a masked value back keeps
@@ -392,7 +389,13 @@ export interface MpesaCheck {
 }
 
 export interface SettingsBundle {
-  settings: { payment: PaymentSettings; features: FeatureFlags; commerce: CommerceSettings; mpesa: MpesaSettings };
+  settings: {
+    payment: PaymentSettings;
+    features: FeatureFlags;
+    commerce: CommerceSettings;
+    auth: AuthSettings;
+    mpesa: MpesaSettings;
+  };
 }
 
 export interface AuditItem {

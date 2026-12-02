@@ -42,6 +42,11 @@ Settings docs (all edited through `PUT /api/admin/settings`):
   "currency": "KES"
 }
 
+// key: "auth" — sign-in beyond username + password
+{
+  "googleClientId": ""   // public OAuth Web client ID; empty turns the Google button off
+}
+
 // key: "mpesa"
 {
   "enabled": false,
@@ -59,11 +64,9 @@ Settings docs (all edited through `PUT /api/admin/settings`):
 
 With STK mode on, a missing `shortcode` or `passkey` refuses the charge with
 `mpesa-not-configured` before a row is written — a prompt that could never be
-sent must not leave a pending charge behind. (In **manual mode** no STK push
-is attempted at all; see §1.1 — a pending charge is exactly what the owner
-settles by hand from the dashboard.) `/admin` → Settings → **Test connection**
-reports which requirement is outstanding and can fire a real KES 1 prompt to
-prove it end to end.
+sent must not leave a pending charge behind. `/admin` → Settings → **Test
+connection** reports which requirement is outstanding and can fire a real
+KES 1 prompt to prove it end to end.
 
 `GET /api/config` additionally returns a **public** `commerce` block:
 
@@ -71,10 +74,7 @@ prove it end to end.
 commerce: {
   enabled, social, groups, adult, commissionRate, minPrice, maxPrice, currency,
   mpesaReady: false,   // credentials + shortcode + passkey all present
-  manualPayments: { enabled: false, destination: '', instructions: '' }, // manual review mode
-  payouts: { dayOfWeek: 5 },       // 0 = Sunday … 6 = Saturday — creators are paid once a week
 }
-```
 ```
 
 No secrets ever leave the server. Secrets written back containing `••••` are
@@ -204,13 +204,13 @@ by an account.
 
 ### Charges (the STK push)
 
-In **manual review mode** (`commerce.manualEnabled`) no STK push is fired at
-all: `POST /api/charges` opens a pending charge the owner settles from the
-dashboard once the buyer's SMS lands — approval calls the same `settle()` the
-callback would (commission split, creator wallet, timed entitlement, premium).
-Every paid post records a timed `post_access` row (1–1440 minutes, the
-creator's choice at publish). `expireStaleCharges()` deliberately
-skips manual charges (they carry no `checkout_request_id`).
+Every charge is an STK push: `POST /api/charges` writes the row, fires the
+prompt, and the Daraja callback settles it (commission split, creator wallet,
+timed entitlement, premium). Every paid post records a timed `post_access` row
+(1–1440 minutes, the creator's choice at publish). A charge that never got its
+callback can still be settled by hand from `/admin` → Earnings — `settle()` is
+idempotent, so the click cannot double-pay if the callback arrives a second
+later.
 
 | Method | Path | Body | → |
 | --- | --- | --- | --- |
@@ -294,7 +294,7 @@ for compatibility but the relay needs no offer/answer handshake.
 | PATCH | `/api/admin/posts/:id` | `{ status: 'active'\|'hidden'\|'removed' }` |
 | GET | `/api/admin/accounts/:id` | everything one account touches — profile + photos, posts, comments, likes, follows, subscriptions bought/sold, charges as buyer/payee, wallet + entries, session count, stamps, rooms hosted + live roster |
 | GET | `/api/admin/charges?status=&page=&size=` | ledger of all new payments |
-| PATCH | `/api/admin/charges/:id` | `{ status: 'paid'\|'failed', note? }` — approving settles the wallet (manual mode) |
+| PATCH | `/api/admin/charges/:id` | `{ status: 'paid'\|'failed', note? }` — fallback for a lost callback; settlement is idempotent |
 | GET | `/api/admin/rooms?status=` | `{ items }` — `''` / `all` = every status |
 | GET | `/api/admin/rooms/:id` | the room, its live roster (`rt_roomlive`) and its takings |
 | PATCH | `/api/admin/rooms/:id` | `{ status: 'live'\|'ended' }` — ending a room closes it live |
@@ -302,7 +302,8 @@ for compatibility but the relay needs no offer/answer handshake.
 | GET | `/api/admin/wallets` | `{ items: Wallet[] }` |
 | POST | `/api/admin/wallets/adjust` | `{ accountId, amount, memo }` → `{ wallet }` |
 | PATCH | `/api/admin/wallet-entries/:id` | `{ status: 'approved'\|'rejected' }` — rejects refund the reservation |
-| PUT | `/api/admin/settings` | accepts `payment?`, `features?`, `commerce?`, `mpesa?` |
+| PUT | `/api/admin/settings` | accepts `payment?`, `features?`, `commerce?`, `auth?`, `mpesa?` |
+| POST | `/api/admin/reset` | `{ confirm: 'DELETE ALL DATA' }` — owner-only blank slate; keeps `admins`, `admin_sessions`, `settings` |
 
 Admin wire types live in `client/src/admin/api.ts`; audit every mutation with
 `admin.audit(identity, action, target, detail)` (`post.hide`, `charge.approve`,

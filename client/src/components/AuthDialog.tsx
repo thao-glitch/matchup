@@ -12,8 +12,9 @@
  * sign in instead), so the toggle here is a convenience, not a gate.
  */
 import { useMemo, useState, type FormEvent } from 'react';
-import { AuthError, loginAccount, registerAccount } from '../lib/auth';
+import { AuthError, loginAccount, registerAccount, saveAccountProfile } from '../lib/auth';
 import { countryOptions, guessCountry } from '../lib/countries';
+import GoogleButton from './GoogleButton';
 import {
   GENDERS,
   PREFERENCES,
@@ -60,6 +61,8 @@ export default function AuthDialog({ context, onSignedIn, onDismiss }: AuthDialo
   const [ageMax, setAgeMax] = useState(60);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** A Google sign-up: identity done, profile still to collect. */
+  const [googleUser, setGoogleUser] = useState<AccountUser | null>(null);
 
   const countries = useMemo(() => countryOptions(), []);
 
@@ -81,9 +84,9 @@ export default function AuthDialog({ context, onSignedIn, onDismiss }: AuthDialo
   }
 
   /** Everything the server needs for a new account; null when it is invalid. */
-  function profileProblem(): string | null {
+  function profileProblem(requirePassword = true): string | null {
     if (username.trim().length < 2) return 'Pick a username with at least 2 characters.';
-    if (password.length < 8) return 'Password must be at least 8 characters.';
+    if (requirePassword && password.length < 8) return 'Password must be at least 8 characters.';
     if (!Number.isFinite(age) || age < 18 || age > 99) return 'You must be 18 or older.';
     if (!country) return 'Select your country.';
     if (ageMin > ageMax) return 'Minimum age must be lower than maximum age.';
@@ -109,6 +112,24 @@ export default function AuthDialog({ context, onSignedIn, onDismiss }: AuthDialo
     event.preventDefault();
     if (busy) return;
     setError(null);
+
+    // Google created the identity already — this submit only fills the profile.
+    if (googleUser) {
+      const problem = profileProblem(false);
+      if (problem) {
+        setError(problem);
+        return;
+      }
+      setBusy(true);
+      try {
+        onSignedIn(await saveAccountProfile(signupProfile()));
+      } catch (err) {
+        setError(err instanceof AuthError ? err.message : 'Could not save your profile — try again.');
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
 
     if (mode === 'signup') {
       const problem = profileProblem();
@@ -141,8 +162,9 @@ export default function AuthDialog({ context, onSignedIn, onDismiss }: AuthDialo
     }
   }
 
-  const canSubmit =
-    mode === 'signin'
+  const canSubmit = googleUser
+    ? profileProblem(false) === null
+    : mode === 'signin'
       ? username.trim().length >= 2 && password.length >= 8
       : profileProblem() === null;
 
@@ -165,12 +187,18 @@ export default function AuthDialog({ context, onSignedIn, onDismiss }: AuthDialo
       </div>
       <div className="p-6 pt-4">
       <h2 className="text-base font-bold text-ink">
-        {mode === 'signin' ? 'Sign in to Matchup' : 'Create your Matchup account'}
+        {googleUser
+          ? 'Finish your profile'
+          : mode === 'signin'
+            ? 'Sign in to Matchup'
+            : 'Create your Matchup account'}
       </h2>
       <p className="mt-1 text-xs leading-relaxed text-muted">
-        {mode === 'signin'
-          ? context ?? 'One account for posting, paying and calling.'
-          : 'Your details power matching and your public profile. You can change them later.'}
+        {googleUser
+          ? `Signed in with Google as ${googleUser.username} — tell us who you are and who you'd like to meet.`
+          : mode === 'signin'
+            ? context ?? 'One account for posting, paying and calling.'
+            : 'Your details power matching and your public profile. You can change them later.'}
       </p>
 
       {error && (
@@ -192,21 +220,38 @@ export default function AuthDialog({ context, onSignedIn, onDismiss }: AuthDialo
         onChange={(event) => setUsername(event.target.value)}
       />
 
-      <label className="label mt-3" htmlFor="auth-password">
-        Password
-      </label>
-      <input
-        id="auth-password"
-        className="field"
-        type="password"
-        autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
-        minLength={8}
-        placeholder={mode === 'signup' ? 'At least 8 characters' : undefined}
-        value={password}
-        onChange={(event) => setPassword(event.target.value)}
-      />
+      {!googleUser && (
+        <>
+          <label className="label mt-3" htmlFor="auth-password">
+            Password
+          </label>
+          <input
+            id="auth-password"
+            className="field"
+            type="password"
+            autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
+            minLength={8}
+            placeholder={mode === 'signup' ? 'At least 8 characters' : undefined}
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+          />
 
-      {mode === 'signup' && (
+          <GoogleButton
+            disabled={busy}
+            onSignedIn={onSignedIn}
+            onNewUser={(user) => {
+              setGoogleUser(user);
+              setUsername(user.username);
+              setCountry((current) => current || guessCountry());
+              setMode('signup');
+              setError(null);
+            }}
+            onError={setError}
+          />
+        </>
+      )}
+
+      {(mode === 'signup' || googleUser) && (
         <>
           <p className="mt-5 text-[11px] font-semibold uppercase tracking-wide text-muted">
             About you
@@ -335,21 +380,29 @@ export default function AuthDialog({ context, onSignedIn, onDismiss }: AuthDialo
       )}
 
       <button type="submit" className="btn btn-primary mt-5 w-full" disabled={busy || !canSubmit}>
-        {busy ? 'Working…' : mode === 'signin' ? 'Sign in' : 'Create account'}
+        {busy
+          ? 'Working…'
+          : googleUser
+            ? 'Save profile & continue'
+            : mode === 'signin'
+              ? 'Sign in'
+              : 'Create account'}
       </button>
 
       <div className="mt-3 flex items-center justify-between text-xs">
-        <button
-          type="button"
-          className="text-accent hover:underline"
-          onClick={() => {
-            if (mode === 'signin') setCountry((current) => current || guessCountry());
-            setMode(mode === 'signin' ? 'signup' : 'signin');
-            setError(null);
-          }}
-        >
-          {mode === 'signin' ? 'New here? Create an account' : 'Have an account? Sign in'}
-        </button>
+        {!googleUser && (
+          <button
+            type="button"
+            className="text-accent hover:underline"
+            onClick={() => {
+              if (mode === 'signin') setCountry((current) => current || guessCountry());
+              setMode(mode === 'signin' ? 'signup' : 'signin');
+              setError(null);
+            }}
+          >
+            {mode === 'signin' ? 'New here? Create an account' : 'Have an account? Sign in'}
+          </button>
+        )}
         {onDismiss && (
           <button type="button" className="text-muted hover:text-ink" onClick={onDismiss}>
             Not now

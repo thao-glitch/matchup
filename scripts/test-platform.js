@@ -4,7 +4,7 @@
  * Exercises the paid-content contract end to end against a *running* server:
  *
  *   creator publishes a priced post → buyer's feed shows it locked →
- *   buyer opens a charge (STK push or manual) → the owner approves it →
+ *   buyer opens a charge → the owner settles it →
  *   the charge reads `paid` → the buyer's detail now unlocks →
  *   the creator's wallet holds exactly `amount − commission` →
  *   payout request reserves the balance and the owner approves it →
@@ -87,10 +87,15 @@ let db = null;
 async function connectDb() {
   const envPath = path.join(__dirname, '..', 'server', '.env');
   const env = {};
+  // Explicit environment wins over the file — lets CI (and a throwaway test
+  // database) point the test at a different server without editing .env.
+  for (const key of ['MARIADB_HOST', 'MARIADB_PORT', 'MARIADB_USER', 'MARIADB_PASSWORD', 'MARIADB_DATABASE']) {
+    if (process.env[key]) env[key] = process.env[key];
+  }
   try {
     for (const line of require('fs').readFileSync(envPath, 'utf8').split('\n')) {
       const m = /^([A-Z0-9_]+)=(.*)$/.exec(line.trim());
-      if (m) env[m[1]] = m[2];
+      if (m && !process.env[m[1]]) env[m[1]] = m[2];
     }
   } catch {
     return null;
@@ -315,31 +320,66 @@ async function main() {
     : { status: 0 };
   assert(tampered.status === 402, `a tampered claim is refused (got ${tampered.status})`);
 
-  // ── The charge (STK push or manual — both end at the same ledger row) ──────
-  const chargeRes = await call('POST', '/api/charges', {
-    token: buyerToken,
-    body: { purpose: 'post', refId: postId, phone: '0712345678' },
-  });
-  const charge = chargeRes.data?.charge;
-  assert(chargeRes.status === 201 && charge?.status === 'pending',
-    `charge opened as pending (${chargeRes.error ?? 'ok'})`);
-  assert(charge?.amount === 400, `charge carries the gross amount (KES ${charge?.amount})`);
-  assert(
-    Math.abs(charge?.commission - Math.round((400 * rate) / 100)) < 0.01 &&
-      charge?.net === 400 - charge?.commission,
-    `split keeps ${rate}% as commission → net KES ${charge?.net}`,
-  );
+  // ── The charge (the same ledger row an STK callback settles) ───────────────
+  // With Daraja configured, exercise the real route. Without it the route now
+  // correctly refuses (no prompt can be sent), so inject the same pending row
+  // the push would have written and continue through settlement.
+  let charge;
+  if (config?.commerce?.mpesaReady) {
+    const chargeRes = await call('POST', '/api/charges', {
+      token: buyerToken,
+      body: { purpose: 'post', refId: postId, phone: '0712345678' },
+    });
+    charge = chargeRes.data?.charge;
+    assert(chargeRes.status === 201 && charge?.status === 'pending',
+      `charge opened as pending (${chargeRes.error ?? 'ok'})`);
+    assert(charge?.amount === 400, `charge carries the gross amount (KES ${charge?.amount})`);
+    assert(
+      Math.abs(charge?.commission - Math.round((400 * rate) / 100)) < 0.01 &&
+        charge?.net === 400 - charge?.commission,
+      `split keeps ${rate}% as commission → net KES ${charge?.net}`,
+    );
 
-  const duplicate = await call('POST', '/api/charges', {
-    token: buyerToken,
-    body: { purpose: 'post', refId: postId, phone: '0712345678' },
-  });
-  assert(duplicate.data?.charge?.id === charge.id, 'a second tap reuses the open charge (no double push)');
+    const duplicate = await call('POST', '/api/charges', {
+      token: buyerToken,
+      body: { purpose: 'post', refId: postId, phone: '0712345678' },
+    });
+    assert(duplicate.data?.charge?.id === charge.id, 'a second tap reuses the open charge (no double push)');
+  } else {
+    console.log('skip: no Daraja credentials — injecting a pending charge for the settlement checks');
+    const amount = 400;
+    const commission = Math.round((amount * rate) / 100);
+    const inserted = await run(
+      `INSERT INTO charges
+         (purpose, ref_id, buyer_account_id, buyer_username, payee_account_id, payee_username,
+          phone, amount, currency, commission, net, status, note)
+       VALUES ('post', ?, ?, ?, ?, ?, '0712345678', ?, ?, ?, ?, 'pending', 'test-injected')`,
+      [
+        postId,
+        buyerId,
+        BUYER,
+        creatorId,
+        CREATOR,
+        amount,
+        config?.commerce?.currency ?? 'KES',
+        commission,
+        amount - commission,
+      ],
+    );
+    charge = (await call('GET', `/api/charges/${inserted.insertId}`, { token: buyerToken })).data?.charge;
+    assert(Boolean(charge) && charge?.status === 'pending', 'a pending charge is available for settlement');
+    assert(
+      charge?.amount === 400 &&
+        Math.abs(charge?.commission - Math.round((400 * rate) / 100)) < 0.01 &&
+        charge?.net === 400 - charge?.commission,
+      `split keeps ${rate}% as commission → net KES ${charge?.net}`,
+    );
+  }
 
   const notMine = await call('GET', `/api/charges/${charge.id}`, { token: creatorToken });
   assert(notMine.status === 404, "one buyer's charge is invisible to everyone else");
 
-  // ── Settlement (the owner approves — manual mode's whole workflow) ─────────
+  // ── Settlement (the owner's fallback for a callback that never arrived) ────
   if (adminToken) {
     const list = await call('GET', '/api/admin/charges?status=pending', { token: adminToken });
     const row = list.data?.items?.find((c) => c.id === charge.id);

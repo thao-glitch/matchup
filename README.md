@@ -112,7 +112,7 @@ matchup/
 │       ├── matchmaking.js            # validation + symmetric match rule
 │       ├── matchmaker.js             # FIFO queue, rooms, signal relay, presence
 │       ├── accounts.js               # register/login/sessions (scrypt, bearer tokens)
-│       ├── payments.js               # premium — opens the charge, fires the STK push (or manual pending approval)
+│       ├── payments.js               # premium — opens the charge, fires the STK push
 │       ├── commerce.js               # posts, paywall, charges, commission split, wallets, rooms
 │       ├── socialStore.js            # social tables (posts, charges, wallets, rooms…)
 │       ├── mpesa.js                  # Daraja STK push + callback parsing
@@ -327,6 +327,7 @@ with everything prefilled.
 | --- | --- | --- |
 | `POST /api/auth/register` | `{ username, password, profile }` | `201 { token, user }` |
 | `POST /api/auth/login` | `{ username, password }` | `200 { token, user }` |
+| `POST /api/auth/google` | `{ credential }` (Google ID token) | `200 { token, user, isNew }` |
 | `GET /api/auth/me` | `Authorization: Bearer` | `200 { user }` |
 | `PUT /api/auth/profile` | `Bearer` + `{ profile }` | `200 { user }` |
 | `POST /api/auth/logout` | `Bearer` | `204` |
@@ -449,11 +450,9 @@ ledger, feature switches (ads / sign-ups / payments / **maintenance**), ban &
 premium controls, a full per-account **Inspect** view (every post — paid and
 18+ included — comments, likes, follows, subscriptions, charges, wallet, sessions
 and rooms, with the media itself streamed to the owner past the paywall and
-audited whenever it is paid or adult), an always-on **Authenticate** desk for
-manual payments (the buyer's phone number shown top-and-centre with amount and
-purpose; Approve unlocks instantly on the buyer's screen; the tab polls live
-and rows tint amber/red as they age), room rosters and an audit trail of every
-action. Admins live in their own
+audited whenever it is paid or adult), the payments ledger (settle a charge whose
+callback never arrived — the same idempotent path the callback uses), room
+rosters and an audit trail of every action. Admins live in their own
 `admins` table with their own scrypt hashes and 12-hour sessions — being a
 user of the app can never make you an admin of it.
 
@@ -464,17 +463,16 @@ and premium (or the post, or the room) opens without anyone approving
 anything. A lost callback is covered by polling Daraja directly. Everything
 (price, premium length, wording, Daraja credentials) is edited in `/admin` →
 Settings and applies live, and **Test connection** there reports exactly which
-credential is still missing. **No Daraja?** Settings also has a **Manual
-payments** mode: buyers see where to send the money (e.g. Pochi la Biashara)
-and every charge lands pending in `/admin` → Earnings; approving it there
-takes the platform cut, credits the creator's wallet and unlocks whatever was
-bought — exactly like an STK sale. Full guide, including what to ask
-Safaricom for and the manual steps: [docs/PAYMENTS.md](docs/PAYMENTS.md).
+credential is still missing. There is no manual/Pochi fallback: every payment
+is an STK push, and a charge the callback never settled can be settled by hand
+from `/admin` → Earnings (idempotent, so it cannot double-pay). Full guide,
+including what to ask Safaricom for: [docs/PAYMENTS.md](docs/PAYMENTS.md).
 
-Payouts are weekly: every creator is paid out once a week, on the day you set
-in `Settings → Creator payouts` (default Friday). A creator requests in
-`/wallet` any time, it lands in `Earnings → Payout requests`, and you send the
-money by M-PESA (Pochi) once a week and approve each request.
+Payouts are on demand: a settled sale credits the creator's wallet with the net
+share immediately, and a creator can request a withdrawal in `/wallet` at any
+time — there is no weekly payout day. Send the money to their M-PESA number and
+approve the request in `Earnings → Payout requests`; rejecting refunds the
+reservation.
 
 Paid content access is timed, never permanent: creators choose the window
 (15 minutes to 24 hours) when they publish, and a purchase grants exactly

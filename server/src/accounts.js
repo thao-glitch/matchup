@@ -22,6 +22,7 @@ const crypto = require('crypto');
 const { promisify } = require('util');
 const { validateProfile, sanitizeUsername } = require('./matchmaking');
 const mariaStore = require('./mariaStore');
+const settings = require('./settings');
 
 const scrypt = promisify(crypto.scrypt);
 
@@ -135,10 +136,10 @@ function photoUrl(username, kind) {
 
 // ── Storage helpers (both backends return the same shapes) ──────────────────
 
-async function insertAccount(username, passwordHash, profile) {
+async function insertAccount(username, passwordHash, profile, extra = {}) {
   if (backend === 'maria') {
     try {
-      return await mariaStore.createAccount({ username, passwordHash, profile });
+      return await mariaStore.createAccount({ username, passwordHash, profile, ...extra });
     } catch (err) {
       if (err.code === 'DUPLICATE') {
         throw new AuthError(
@@ -160,7 +161,15 @@ async function insertAccount(username, passwordHash, profile) {
       409,
     );
   }
-  const account = { id: memoryAccounts.size + 1, username, passwordHash, profile, createdAt: new Date() };
+  const account = {
+    id: memoryAccounts.size + 1,
+    username,
+    passwordHash,
+    profile,
+    email: extra.email || null,
+    googleSub: extra.googleSub || null,
+    createdAt: new Date(),
+  };
   memoryAccounts.set(key, account);
   return account;
 }
@@ -207,6 +216,136 @@ async function issueSession(accountId, username) {
 }
 
 // ── Public API ──────────────────────────────────────────────────────────────
+
+/**
+ * Google sign-in — the ID-token flow (Google Identity Services), so no client
+ * secret or redirect URI has to live anywhere.
+ *
+ * The browser hands us a signed JWT; Google's own tokeninfo endpoint verifies
+ * the signature and tells us the audience, subject and verified email. We then
+ * check that the token was minted for *our* client id, that the email is
+ * verified and that the token has not expired. Only then is it a login.
+ */
+async function verifyGoogleCredential(credential) {
+  const clientId = String(settings.get().auth?.googleClientId || '').trim();
+  if (!clientId) {
+    throw new AuthError('google-disabled', 'Google sign-in is not configured yet.', 409);
+  }
+  const token = typeof credential === 'string' ? credential.trim() : '';
+  if (!token || token.length > 4096) {
+    throw new AuthError('google', 'Google did not return a sign-in token — try again.', 400);
+  }
+
+  let res;
+  try {
+    res = await fetch(
+      `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(token)}`,
+      { signal: AbortSignal.timeout(8000) },
+    );
+  } catch {
+    throw new AuthError('google', 'Google could not be reached — try again.', 502);
+  }
+  if (!res.ok) {
+    throw new AuthError('google', 'Google could not verify that sign-in — try again.', 401);
+  }
+  const info = await res.json().catch(() => null);
+  if (!info || !info.sub || !info.email) {
+    throw new AuthError('google', 'Google returned an incomplete sign-in.', 401);
+  }
+  if (String(info.aud) !== clientId) {
+    throw new AuthError('google', 'This Google client is not allowed for that sign-in.', 401);
+  }
+  const issuer = String(info.iss || '');
+  if (issuer !== 'accounts.google.com' && issuer !== 'https://accounts.google.com') {
+    throw new AuthError('google', 'That token was not issued by Google.', 401);
+  }
+  if (String(info.email_verified) !== 'true') {
+    throw new AuthError('google-email', 'Verify your Google email address first.', 403);
+  }
+  if (Number(info.exp || 0) * 1000 <= Date.now()) {
+    throw new AuthError('google', 'That Google sign-in expired — try again.', 401);
+  }
+  return {
+    sub: String(info.sub),
+    email: String(info.email).toLowerCase(),
+    name: String(info.name || ''),
+  };
+}
+
+/** A free username derived from the Google email, never colliding. */
+async function googleUsername({ email, name }) {
+  const local = String(email || '').split('@')[0].replace(/[^A-Za-z0-9._-]/g, '');
+  let base = sanitizeUsername(local || name || 'user').replace(/^[._-]+|[._-]+$/g, '');
+  if (base.length < 2) base = 'user';
+  base = base.slice(0, 20);
+  for (let i = 0; i < 50; i += 1) {
+    const candidate = (i === 0 ? base : `${base}${i + 1}`).slice(0, 24);
+    if (!(await lookupAccount(candidate))) return candidate;
+  }
+  throw new AuthError('username', 'Could not pick a username — try again.', 503);
+}
+
+/**
+ * Sign in or sign up with a Google ID token. A brand-new account starts with a
+ * placeholder profile (`isNew: true`) so the app can ask the same age/gender/
+ * country questions it asks a password signup — Google is the identity, not
+ * the profile.
+ */
+async function signInWithGoogle({ credential, ip }) {
+  const info = await verifyGoogleCredential(credential);
+
+  let account =
+    backend === 'maria'
+      ? await mariaStore.findAccountByGoogleSub(info.sub)
+      : [...memoryAccounts.values()].find((a) => a.googleSub === info.sub) || null;
+
+  // Link only a row that already carries this verified email — never a
+  // password-only account, which would turn an email match into a takeover.
+  if (!account && backend === 'maria') {
+    const byEmail = await mariaStore.findAccountByEmail(info.email);
+    if (byEmail && !byEmail.googleSub) {
+      await mariaStore.linkGoogle(byEmail.id, info.sub).catch(() => false);
+      account = await mariaStore.findAccountByGoogleSub(info.sub);
+    }
+  }
+
+  let isNew = false;
+  if (!account) {
+    const profile = {
+      username: await googleUsername(info),
+      age: 25,
+      gender: 'other',
+      country: 'ZZ',
+      preferredGenders: ['any'],
+      ageMin: 18,
+      ageMax: 99,
+    };
+    account = await insertAccount(profile.username, '', profile, {
+      email: info.email,
+      googleSub: info.sub,
+    });
+    isNew = true;
+  }
+
+  if (account.banned) {
+    throw new AuthError(
+      'banned',
+      'This account has been suspended. Contact support if you think this is a mistake.',
+      403,
+    );
+  }
+
+  const token = await issueSession(account.id, account.username);
+  if (backend === 'maria') {
+    mariaStore.touchAccount(account.id).catch(() => undefined);
+    if (ip) mariaStore.recordAccountIp(account.id, ip);
+  }
+  // A Google account created earlier but abandoned before the profile step
+  // still carries the `ZZ` placeholder country — ask again rather than
+  // treating that as a finished profile.
+  const needsProfile = isNew || String(account.profile?.country || '') === 'ZZ';
+  return { token, user: toUser(account), isNew: needsProfile };
+}
 
 /** Create an account + first session. The profile is validated here, not trusted. */
 async function register({ username, password, profile, ip }) {
@@ -426,6 +565,7 @@ module.exports = {
   init,
   register,
   login,
+  signInWithGoogle,
   authenticate,
   saveProfile,
   logout,

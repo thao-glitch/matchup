@@ -292,6 +292,16 @@ app.post('/api/auth/login', credentialLimiter, async (req, res) => {
   }
 });
 
+/** POST /api/auth/google { credential } → 200 { token, user, isNew } */
+app.post('/api/auth/google', credentialLimiter, async (req, res) => {
+  try {
+    const { credential } = req.body || {};
+    res.json(await accounts.signInWithGoogle({ credential, ip: req.ip }));
+  } catch (err) {
+    sendAuthError(res, err);
+  }
+});
+
 /** GET /api/auth/me (Bearer) → 200 { user } — the client's silent re-login. */
 app.get('/api/auth/me', sessionLimiter, async (req, res) => {
   try {
@@ -1055,6 +1065,14 @@ app.get('/api/admin/settings', adminLimiter, adminRoute(async () => ({
 app.put('/api/admin/settings', adminLimiter, adminRoute(async (identity, req, res) => {
   res.json({ settings: await admin.saveSettings(identity, req.body || {}) });
 }));
+
+/**
+ * POST /api/admin/reset { confirm: 'DELETE ALL DATA' } → destructive blank
+ * slate. Owner-only; keeps admins, dashboard sessions and settings.
+ */
+app.post('/api/admin/reset', adminLimiter, adminRoute(async (identity, req) => (
+  admin.resetPlatformData(identity, req.body || {})
+)));
 
 /** GET /api/admin/audit?limit= → newest dashboard actions first. */
 app.get('/api/admin/audit', adminLimiter, adminRoute(async (identity, req, res) => {

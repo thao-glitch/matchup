@@ -25,10 +25,8 @@ import {
 import { Link } from '../lib/router';
 import { PlusIcon, SpinnerIcon, WalletIcon } from '../components/icons';
 
-/** Daraja moves whole shillings and the server enforces the same floor. */
-/** 0 = Sunday … 6 = Saturday — shown to creators so they know when to expect money. */
-const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const MIN_PAYOUT = 100;
+/** Daraja moves whole shillings; one shilling is the smallest withdrawable unit. */
+const MIN_PAYOUT = 1;
 
 const KIND_META: Record<WalletEntry['kind'], { label: string; className: string }> = {
   sale: { label: 'Sale', className: 'border-ok/40 bg-ok/10 text-ok' },
@@ -90,7 +88,6 @@ export default function WalletPage({ account, config, requireAuth }: PageProps) 
   }, [account, nonce]);
 
   const commissionRate = config.commerce.commissionRate;
-  const payoutDay = WEEKDAY_NAMES[config.commerce.payouts?.dayOfWeek ?? 5] ?? 'Friday';
   const balance = wallet?.balance ?? 0;
 
   async function submit(event: FormEvent): Promise<void> {
@@ -229,8 +226,8 @@ export default function WalletPage({ account, config, requireAuth }: PageProps) 
       <section className="card p-5">
         <h2 className="text-base font-semibold text-ink">Withdraw to M-PESA</h2>
         <p className="mt-1 text-xs leading-relaxed text-muted">
-          Payouts are sent once a week, every {payoutDay}. The owner confirms every request from
-          the dashboard — request it any time and it is paid on the next payout day.
+          Withdraw any time — a settled sale is available immediately, with no weekly window. The
+          owner sends it to this number from the dashboard, usually the same day.
         </p>
 
         {requested && (
@@ -238,7 +235,7 @@ export default function WalletPage({ account, config, requireAuth }: PageProps) 
             className="mt-4 flex items-start gap-2 rounded-xl border border-ok/30 bg-ok/10 px-3 py-2.5 text-xs leading-relaxed text-ok"
             role="status"
           >
-            Payout requested — the owner will send it on {payoutDay}.
+            Payout requested — the owner will send it to your M-PESA shortly.
           </p>
         )}
         {formError && (
@@ -280,7 +277,7 @@ export default function WalletPage({ account, config, requireAuth }: PageProps) 
             }}
           />
           <p className="mt-1.5 text-[11px] text-muted">
-            Available: {formatKes(balance)} · smallest payout {formatKes(MIN_PAYOUT)}
+            Available: {formatKes(balance)} · withdraw any amount from {formatKes(MIN_PAYOUT)}
           </p>
 
           <button
@@ -294,7 +291,7 @@ export default function WalletPage({ account, config, requireAuth }: PageProps) 
                 Requesting…
               </>
             ) : balance < MIN_PAYOUT ? (
-              `Earn at least ${formatKes(MIN_PAYOUT)} to cash out`
+              'Earn something to cash out'
             ) : (
               'Withdraw'
             )}

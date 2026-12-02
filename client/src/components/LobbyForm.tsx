@@ -18,6 +18,7 @@ import {
 } from '../lib/auth';
 import { AlertIcon, GlobeIcon, SpinnerIcon } from './icons';
 import AdSlot from './AdSlot';
+import GoogleButton from './GoogleButton';
 import PaymentPanel from './PaymentPanel';
 import { LOBBY_FEATURES } from '../lib/callFeatures';
 import type { PublicConfig } from '../lib/config';
@@ -158,8 +159,8 @@ export default function LobbyForm({
     });
   }
 
-  function validate(): string | null {
-    const name = username.trim();
+  function validate(nameOverride?: string): string | null {
+    const name = (nameOverride ?? username).trim();
     if (name.length < 2) return 'Pick a username with at least 2 characters.';
     if (name.length > 24) return 'Username must be 24 characters or fewer.';
     if (!Number.isFinite(age) || age < 18 || age > 99) return 'You must be 18 or older.';
@@ -215,6 +216,39 @@ export default function LobbyForm({
       () => loginAccount(name, password),
       (u) => `Welcome back, ${u.username} — your saved profile is loaded.`,
     );
+  }
+
+  /**
+   * Google signed up a brand-new account: the lobby form already holds the
+   * profile fields, so save them right away rather than making the user type
+   * everything twice. The derived Google username is the fallback.
+   */
+  function completeGoogle(user: AccountUser) {
+    const name = username.trim().length >= 2 ? username.trim() : user.username;
+    const problem = validate(name);
+    if (problem) {
+      setAuthError(problem);
+      return;
+    }
+    setAuthBusy(true);
+    setAuthError(null);
+    void saveAccountProfile({ ...currentProfile(), username: name })
+      .then((fresh) => {
+        setUsername(fresh.username);
+        setPassword('');
+        onAccountChange(fresh);
+        setFlash(`Account created — hi ${fresh.username}, your profile is saved.`);
+      })
+      .catch((err) =>
+        setAuthError(err instanceof AuthError ? err.message : 'Could not save your profile — try again.'),
+      )
+      .finally(() => setAuthBusy(false));
+  }
+
+  function handleGoogleSignIn(user: AccountUser) {
+    setPassword('');
+    onAccountChange(user);
+    setFlash(`Welcome back, ${user.username} — your saved profile is loaded.`);
   }
 
   function handleSave() {
@@ -526,6 +560,12 @@ export default function LobbyForm({
             <p className="mt-2 text-xs text-muted">
               Both use the username above — pick one, pick a password, done.
             </p>
+            <GoogleButton
+              disabled={authBusy || busy}
+              onSignedIn={handleGoogleSignIn}
+              onNewUser={completeGoogle}
+              onError={setAuthError}
+            />
           </div>
         ) : (
           /* Sign-ups switched off from the dashboard (a burst of spam, a

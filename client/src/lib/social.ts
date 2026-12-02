@@ -8,7 +8,7 @@
  *
  * The M-PESA flow is two calls, never one: `createCharge()` opens the request
  * (and fires the STK push server-side), then the caller polls `getCharge()`
- * until the status leaves `pending` — callback, poll and manual approval all
+ * until the status leaves `pending` — callback, poll and owner settlement all
  * converge on the same row, so the UI only ever watches that one status.
  */
 import type {

@@ -20,6 +20,7 @@ import {
   formatKes,
   request,
   testMpesa,
+  type AuthSettings,
   type CommerceSettings,
   type FeatureFlags,
   type MpesaCheck,
@@ -28,17 +29,6 @@ import {
   type SettingsBundle,
 } from './api';
 import { ErrorBanner, Loading, Panel, Pill, Toggle } from './ui';
-
-/** 0 = Sunday … 6 = Saturday — shown on the Settings payout panel and to creators. */
-const WEEKDAYS: { value: number; label: string }[] = [
-  { value: 0, label: 'Sunday' },
-  { value: 1, label: 'Monday' },
-  { value: 2, label: 'Tuesday' },
-  { value: 3, label: 'Wednesday' },
-  { value: 4, label: 'Thursday' },
-  { value: 5, label: 'Friday' },
-  { value: 6, label: 'Saturday' },
-];
 
 /** All payment values start as text: an empty `<input type="number">` must
  *  not force `0` into state while the admin is mid-edit. */
@@ -70,10 +60,10 @@ interface CommerceForm {
   minPrice: string;
   maxPrice: string;
   currency: string;
-  manualEnabled: boolean;
-  manualDestination: string;
-  manualInstructions: string;
-  payoutDayOfWeek: string;
+}
+
+interface AuthForm {
+  googleClientId: string;
 }
 
 interface MpesaForm {
@@ -113,6 +103,7 @@ export default function SettingsTab() {
   const [form, setForm] = useState<PaymentForm | null>(null);
   const [features, setFeatures] = useState<FeatureFlags | null>(null);
   const [commerceForm, setCommerceForm] = useState<CommerceForm | null>(null);
+  const [authForm, setAuthForm] = useState<AuthForm | null>(null);
   const [mpesaForm, setMpesaForm] = useState<MpesaForm | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -122,6 +113,9 @@ export default function SettingsTab() {
   const [testPhone, setTestPhone] = useState('');
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; checks: MpesaCheck[] } | null>(null);
+  /** Destructive reset — kept separate from the normal save state. */
+  const [resetting, setResetting] = useState(false);
+  const [resetNote, setResetNote] = useState<string | null>(null);
 
   useEffect(() => {
     let disposed = false;
@@ -133,6 +127,7 @@ export default function SettingsTab() {
         setForm(toForm(bundle.settings.payment));
         setFeatures(bundle.settings.features);
         setCommerceForm(toCommerceForm(bundle.settings.commerce));
+        setAuthForm(toAuthForm(bundle.settings.auth));
         setMpesaForm(toMpesaForm(bundle.settings.mpesa));
         setError(null);
       } catch (err) {
@@ -149,18 +144,19 @@ export default function SettingsTab() {
   // "Unsaved changes" indicator — recomputed from the same diffs the save
   // button will send, so the label can never disagree with the payload.
   const dirty = useMemo(() => {
-    if (!remote || !form || !features || !commerceForm || !mpesaForm) return false;
+    if (!remote || !form || !features || !commerceForm || !authForm || !mpesaForm) return false;
     const changed =
       Object.keys(diffPayment(form, remote.payment)).length +
       Object.keys(diffFeatures(features, remote.features)).length +
       Object.keys(diffCommerce(commerceForm, remote.commerce)).length +
+      Object.keys(diffAuth(authForm, remote.auth)).length +
       Object.keys(diffMpesa(mpesaForm, remote.mpesa)).length;
     return changed > 0;
-  }, [remote, form, features, commerceForm, mpesaForm]);
+  }, [remote, form, features, commerceForm, authForm, mpesaForm]);
 
   if (loading) return <Loading what="settings" />;
 
-  if (!remote || !form || !features || !commerceForm || !mpesaForm) {
+  if (!remote || !form || !features || !commerceForm || !authForm || !mpesaForm) {
     return (
       <div>
         <ErrorBanner message={error} onDismiss={() => setError(null)} />
@@ -183,6 +179,10 @@ export default function SettingsTab() {
 
   const setCommerce = <K extends keyof CommerceForm>(key: K, value: CommerceForm[K]) => {
     setCommerceForm((prev) => (prev ? { ...prev, [key]: value } : prev));
+  };
+
+  const setAuth = (value: string) => {
+    setAuthForm({ googleClientId: value });
   };
 
   const setMpesa = <K extends keyof MpesaForm>(key: K, value: MpesaForm[K]) => {
@@ -216,6 +216,7 @@ export default function SettingsTab() {
     const paymentPatch = diffPayment(form, remote.payment);
     const featurePatch = diffFeatures(features, remote.features);
     const commercePatch = diffCommerce(commerceForm, remote.commerce);
+    const authPatch = diffAuth(authForm, remote.auth);
     // Only changed keys travel — the server keeps the stored value for any
     // absent key, which is also what makes masked secrets round-trip.
     const mpesaPatch = diffMpesa(mpesaForm, remote.mpesa);
@@ -223,13 +224,15 @@ export default function SettingsTab() {
       payment?: Partial<PaymentSettings>;
       features?: Partial<FeatureFlags>;
       commerce?: Partial<CommerceSettings>;
+      auth?: Partial<AuthSettings>;
       mpesa?: Partial<MpesaSettings>;
     } = {};
     if (Object.keys(paymentPatch).length > 0) body.payment = paymentPatch;
     if (Object.keys(featurePatch).length > 0) body.features = featurePatch;
     if (Object.keys(commercePatch).length > 0) body.commerce = commercePatch;
+    if (Object.keys(authPatch).length > 0) body.auth = authPatch;
     if (Object.keys(mpesaPatch).length > 0) body.mpesa = mpesaPatch;
-    if (!body.payment && !body.features && !body.commerce && !body.mpesa) {
+    if (!body.payment && !body.features && !body.commerce && !body.auth && !body.mpesa) {
       setError('There are no changes to save.');
       return;
     }
@@ -247,6 +250,7 @@ export default function SettingsTab() {
       setForm(toForm(next.settings.payment));
       setFeatures(next.settings.features);
       setCommerceForm(toCommerceForm(next.settings.commerce));
+      setAuthForm(toAuthForm(next.settings.auth));
       setMpesaForm(toMpesaForm(next.settings.mpesa));
       setSaved(true);
       window.setTimeout(() => setSaved(false), 2500);
@@ -261,6 +265,7 @@ export default function SettingsTab() {
     setForm(toForm(remote.payment));
     setFeatures(remote.features);
     setCommerceForm(toCommerceForm(remote.commerce));
+    setAuthForm(toAuthForm(remote.auth));
     setMpesaForm(toMpesaForm(remote.mpesa));
     setError(null);
     setTestResult(null);
@@ -285,6 +290,49 @@ export default function SettingsTab() {
       setError(errorMessage(err));
     } finally {
       setTesting(false);
+    }
+  };
+
+  /**
+   * The one irreversible action in the dashboard. The server also requires the
+   * exact phrase and an owner session, so a stray click alone can never wipe
+   * anything — the two prompts are the human side of that contract.
+   */
+  const resetPlatform = async () => {
+    const typed = window.prompt(
+      'This deletes every account, post, room, charge, wallet, follow, subscription and audit entry.\n\n' +
+        'Admins, dashboard sessions and settings (M-PESA, Google client ID, prices) are kept.\n\n' +
+        'Type DELETE ALL DATA to continue.',
+    );
+    if (typed === null) return;
+    if (typed !== 'DELETE ALL DATA') {
+      setError('The reset phrase did not match — nothing was deleted.');
+      return;
+    }
+    if (
+      !window.confirm(
+        'Final check: permanently delete all platform activity? This cannot be undone.',
+      )
+    ) {
+      return;
+    }
+    setResetting(true);
+    setError(null);
+    setResetNote(null);
+    try {
+      const out = await request<{ ok: boolean; counts: Record<string, number> }>('/reset', {
+        method: 'POST',
+        body: JSON.stringify({ confirm: typed }),
+      });
+      const total = Object.values(out.counts).reduce((sum, n) => sum + n, 0);
+      setResetNote(
+        `Deleted ${total.toLocaleString()} rows across ${Object.keys(out.counts).length} tables. ` +
+          'Admins and settings were kept.',
+      );
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setResetting(false);
     }
   };
 
@@ -465,77 +513,47 @@ export default function SettingsTab() {
         </div>
       </Panel>
 
-      {/* Manual review mode — for when there is no Daraja at all. Every
-          purchase opens a pending charge; the buyer sends the money by any
-          M-PESA route; the owner confirms the SMS in Earnings. Approval
-          settles the charge exactly as an STK callback would. */}
+      {/* Google sign-in — an OAuth *client ID* only (public, no secret).
+          The browser renders Google's own button; the server verifies the
+          returned ID token against this same value. */}
       <Panel
-        title="Manual payments"
-        hint="No Daraja? Every pay button becomes a pending request you approve by hand after the SMS lands. The split, wallet credit and entitlement all work exactly as an STK payment. Remember to press Save changes."
+        title="Google sign-in"
+        hint="Paste a Google OAuth Web client ID to add “Continue with Google” to sign-in and sign-up. It is a public identifier, not a secret. Empty turns the button off everywhere. Remember to press Save changes."
       >
-        <div className="mt-3">
-          <Toggle
-            checked={commerceForm.manualEnabled}
-            onChange={(next) => setCommerce('manualEnabled', next)}
-            label="Manual payment review"
-            hint="On, every purchase waits for your approval in Earnings → Charges instead of an STK prompt."
-          />
-        </div>
-
-        <div className="mt-4 space-y-3">
+        <div className="mt-4">
           <Field
-            label="Where buyers send the money"
-            hint="Shown verbatim to every buyer on the pay screen — e.g. a Pochi la Biashara number, or the line the owner checks for SMS."
+            label="Google OAuth client ID"
+            hint="Looks like 1234567890-abc123.apps.googleusercontent.com. Only Web application clients work."
           >
             <input
-              className="field"
+              className="field font-mono"
               type="text"
-              value={commerceForm.manualDestination}
-              maxLength={80}
-              placeholder="e.g. 0712 345 678 (Pochi la Biashara)"
-              onChange={(event) => setCommerce('manualDestination', event.target.value)}
-            />
-          </Field>
-
-          <Field
-            label="Instructions shown to the buyer"
-            hint="Exact wording shown on the pay screen — keep it short. The amount and the buyer's phone number always come first."
-          >
-            <textarea
-              className="field min-h-[4.5rem]"
-              maxLength={600}
-              value={commerceForm.manualInstructions}
-              placeholder="Send the exact amount from the number you entered. We confirm it within a few minutes and unlock it instantly."
-              onChange={(event) => setCommerce('manualInstructions', event.target.value)}
+              autoComplete="off"
+              spellCheck={false}
+              value={authForm.googleClientId}
+              placeholder="…apps.googleusercontent.com"
+              onChange={(event) => setAuth(event.target.value)}
             />
           </Field>
         </div>
-      </Panel>
 
-      <Panel
-        title="Creator payouts"
-        hint="Creators request a withdrawal at any time; you pay them all out once a week on this day — when it arrives, send what the ledger says is owed and approve each request."
-      >
-        <div className="mt-3">
-          <Field
-            label="Payout day (once a week)"
-            hint="Creators see this day on the wallet page so they know when to expect their money."
-          >
-            <div className="flex flex-wrap gap-2">
-              {WEEKDAYS.map((day) => (
-                <button
-                  key={day.value}
-                  type="button"
-                  className={`btn px-3 py-1.5 text-xs ${
-                    Number(commerceForm.payoutDayOfWeek) === day.value ? 'btn-primary' : 'btn-ghost'
-                  }`}
-                  onClick={() => setCommerce('payoutDayOfWeek', String(day.value))}
-                >
-                  {day.label}
-                </button>
-              ))}
-            </div>
-          </Field>
+        <div className="mt-4 rounded-xl border border-white/10 bg-surface-3/50 p-3 text-xs leading-relaxed text-muted">
+          <p className="font-semibold text-ink">Create the client ID (once)</p>
+          <ol className="mt-2 list-decimal space-y-1 pl-4">
+            <li>Open console.cloud.google.com and create (or pick) a project.</li>
+            <li>
+              APIs &amp; Services → OAuth consent screen → External: app name, support email,
+              developer contact. Publish it when ready.
+            </li>
+            <li>Credentials → Create credentials → OAuth client ID → Web application.</li>
+            <li>
+              Authorized JavaScript origins:{' '}
+              <code className="rounded bg-black/30 px-1">https://matchup-mu.vercel.app</code>{' '}
+              (and <code className="rounded bg-black/30 px-1">http://localhost:5173</code> for local
+              work). No redirect URI is needed.
+            </li>
+            <li>Copy the client ID into the field above and save.</li>
+          </ol>
         </div>
       </Panel>
 
@@ -750,6 +768,31 @@ export default function SettingsTab() {
           </button>
         </div>
       </div>
+
+      {/* The irreversible one — deliberately separated from Save. */}
+      <Panel
+        title="Danger zone"
+        hint="Start the platform from scratch. Owner-only, phrase-gated and impossible to undo — take a database backup first."
+      >
+        <div className="rounded-xl border border-danger/30 bg-danger/10 p-4">
+          <p className="text-sm font-semibold text-danger">Delete all platform data</p>
+          <p className="mt-1 text-xs leading-relaxed text-muted">
+            Every account, profile, post, comment, like, room, charge, wallet, payout, follow,
+            subscription, media row and audit entry is permanently deleted, and id counters restart
+            at 1. The owner account, dashboard sessions and every setting — including the M-PESA
+            credentials and the Google client ID — are kept, so payments keep working.
+          </p>
+          <button
+            type="button"
+            className="btn btn-danger mt-3 px-4 py-2 text-sm"
+            disabled={resetting}
+            onClick={() => void resetPlatform()}
+          >
+            {resetting ? 'Deleting…' : 'Reset platform data'}
+          </button>
+          {resetNote && <p className="mt-2 text-xs font-medium text-ok">{resetNote}</p>}
+        </div>
+      </Panel>
     </div>
   );
 }
@@ -822,11 +865,11 @@ function toCommerceForm(commerce: CommerceSettings): CommerceForm {
     minPrice: String(commerce.minPrice),
     maxPrice: String(commerce.maxPrice),
     currency: commerce.currency,
-    manualEnabled: commerce.manualEnabled,
-    manualDestination: commerce.manualDestination,
-    manualInstructions: commerce.manualInstructions,
-    payoutDayOfWeek: String(commerce.payoutDayOfWeek),
   };
+}
+
+function toAuthForm(auth: AuthSettings): AuthForm {
+  return { googleClientId: auth.googleClientId ?? '' };
 }
 
 function toMpesaForm(mpesa: MpesaSettings): MpesaForm {
@@ -864,15 +907,14 @@ function diffCommerce(form: CommerceForm, remote: CommerceSettings): Partial<Com
   const max = Math.round(Number(form.maxPrice));
   if (!Number.isFinite(max) || max !== remote.maxPrice) out.maxPrice = Number.isFinite(max) ? max : remote.maxPrice;
 
-  if (form.manualEnabled !== remote.manualEnabled) out.manualEnabled = form.manualEnabled;
-  const destination = form.manualDestination.trim();
-  if (destination !== remote.manualDestination) out.manualDestination = destination;
-  const instructions = form.manualInstructions.trim();
-  if (instructions !== remote.manualInstructions) out.manualInstructions = instructions;
-  const day = Math.trunc(Number(form.payoutDayOfWeek));
-  if (!Number.isFinite(day) || day !== remote.payoutDayOfWeek) {
-    out.payoutDayOfWeek = Number.isFinite(day) ? Math.min(6, Math.max(0, day)) : remote.payoutDayOfWeek;
-  }
+  return out;
+}
+
+/** Google sign-in is a single string; empty means "button off". */
+function diffAuth(form: AuthForm, remote: AuthSettings): Partial<AuthSettings> {
+  const out: Partial<AuthSettings> = {};
+  const clientId = form.googleClientId.trim();
+  if (clientId !== (remote.googleClientId ?? '')) out.googleClientId = clientId;
   return out;
 }
 

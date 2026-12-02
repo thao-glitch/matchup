@@ -109,6 +109,23 @@ export async function loginAccount(username: string, password: string): Promise<
 }
 
 /**
+ * Sign in / sign up with a Google ID token from Google Identity Services.
+ * `isNew` means the server created a placeholder account — the caller should
+ * collect the age/gender/country profile (Google is the identity, not the
+ * profile) before treating onboarding as finished.
+ */
+export async function googleSignIn(
+  credential: string,
+): Promise<{ user: AccountUser; isNew: boolean }> {
+  const data = await request<{ token: string; user: AccountUser; isNew?: boolean }>('/google', {
+    method: 'POST',
+    body: { credential },
+  });
+  setToken(data.token);
+  return { user: data.user, isNew: Boolean(data.isNew) };
+}
+
+/**
  * Silent re-login on page load: `null` means "not signed in" for any reason
  * (no token, expired token, server unreachable) — never throws, so boot can't
  * be broken by an auth problem.

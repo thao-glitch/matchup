@@ -412,6 +412,7 @@ async function saveSettings(admin, patch) {
     payment: patch.payment ? Object.keys(patch.payment) : null,
     features: patch.features ? Object.keys(patch.features) : null,
     commerce: patch.commerce ? Object.keys(patch.commerce) : null,
+    auth: patch.auth ? Object.keys(patch.auth) : null,
     mpesa: patch.mpesa ? Object.keys(patch.mpesa) : null,
   });
   return next;
@@ -479,7 +480,7 @@ async function listCharges(query) {
 }
 
 /**
- * Manual settlement — the fallback for a charge whose callback never landed
+ * Owner settlement — the fallback for a charge whose callback never landed
  * (a dead tunnel, a dropped poll). `settle()` is idempotent, so a click that
  * races the real M-PESA callback cannot pay a creator — or extend a premium —
  * twice. Premium charges settle onto the buyer's account here too.
@@ -917,6 +918,104 @@ async function roomDetail(admin, id) {
   };
 }
 
+// ── Destructive reset ────────────────────────────────────────────────────────
+
+/**
+ * Tables that hold platform activity, in delete order (children first). The
+ * four tables that must survive are deliberately absent: `admins`,
+ * `admin_sessions`, `settings` and the schema itself.
+ */
+const RESET_TABLES = [
+  'rt_inbox',
+  'rt_roomlive',
+  'rt_pairs',
+  'rt_pairlog',
+  'rt_queue',
+  'rt_sessions',
+  'post_access',
+  'post_likes',
+  'post_comments',
+  'follows',
+  'creator_subs',
+  'subscriptions',
+  'wallet_entries',
+  'wallets',
+  'charges',
+  'posts',
+  'rooms',
+  'passport_stamps',
+  'passport_meta',
+  'profiles',
+  'account_sessions',
+  'media_blobs',
+  'payments',
+  'accounts',
+  'audit_log',
+];
+
+/** Tables with an AUTO_INCREMENT worth resetting after a wipe. */
+const RESET_SEQUENCES = [
+  'accounts',
+  'account_sessions',
+  'posts',
+  'post_access',
+  'post_likes',
+  'post_comments',
+  'charges',
+  'wallets',
+  'wallet_entries',
+  'follows',
+  'creator_subs',
+  'subscriptions',
+  'rooms',
+  'payments',
+  'audit_log',
+];
+
+/**
+ * Blank the platform: every account, post, room, charge, wallet, follow,
+ * subscription, media row and audit entry. Settings (M-PESA credentials,
+ * Google client ID, prices) and the admin table are kept, so the owner stays
+ * signed in and payments keep working.
+ *
+ * Owner-only and phrase-gated on purpose: this is the one endpoint in the
+ * dashboard that cannot be undone.
+ */
+async function resetPlatformData(admin, { confirm } = {}) {
+  requireDb();
+  if (String(admin?.role) !== 'owner') {
+    throw new AuthError('forbidden', 'Only the owner can reset platform data.', 403);
+  }
+  if (String(confirm || '') !== 'DELETE ALL DATA') {
+    throw new AuthError('confirm', 'Type DELETE ALL DATA exactly to confirm the reset.', 400);
+  }
+
+  const counts = {};
+  for (const table of RESET_TABLES) {
+    try {
+      const result = await mariaStore.query(`DELETE FROM \`${table}\``);
+      counts[table] = Number(result.affectedRows) || 0;
+    } catch (err) {
+      // A table may not exist on an older deployment yet — the wipe still
+      // continues for everything else rather than stopping halfway.
+      console.warn(`[admin] reset skipped ${table}: ${err.message}`);
+    }
+  }
+
+  // Empty tables restart their ids at 1; DDL commits implicitly, so this runs
+  // after every delete and failures are cosmetic only.
+  for (const table of RESET_SEQUENCES) {
+    try {
+      await mariaStore.query(`ALTER TABLE \`${table}\` AUTO_INCREMENT = 1`);
+    } catch {
+      /* table has no AUTO_INCREMENT or is gone */
+    }
+  }
+
+  audit(admin, 'platform.reset', 'all', counts);
+  return { ok: true, counts, at: new Date().toISOString() };
+}
+
 module.exports = {
   AuthError,
   init,
@@ -935,6 +1034,7 @@ module.exports = {
   testMpesa,
   getSettings,
   saveSettings,
+  resetPlatformData,
   listAudit,
   // Social platform
   listPosts,

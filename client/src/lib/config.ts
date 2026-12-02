@@ -37,6 +37,13 @@ export interface PublicConfig {
     premium: boolean;
     maintenance: boolean;
   };
+  /**
+   * Sign-in options beyond username + password. `googleClientId` is a public
+   * OAuth client ID; empty means the Google button is not rendered.
+   */
+  auth: {
+    googleClientId: string;
+  };
   payment: PaymentConfig;
   /** The social platform's switches and economics (posts, rooms, commission). */
   commerce: CommerceConfig;
@@ -54,6 +61,7 @@ const BASE = `${SIGNALING_URL.replace(/\/$/, '')}/api/config`;
 /** Permissive defaults: the app behaves as it did before config existed. */
 export const DEFAULT_CONFIG: PublicConfig = {
   features: { signup: true, ads: true, premium: true, maintenance: false },
+  auth: { googleClientId: '' },
   payment: {
     enabled: false,
     amount: 0,
@@ -73,7 +81,6 @@ export const DEFAULT_CONFIG: PublicConfig = {
     maxPrice: 15000,
     currency: 'KES',
     mpesaReady: false,
-    payouts: { dayOfWeek: 5 },
   },
   media: { backend: 'database', objectStorage: false, private: false, directUpload: false },
 };
@@ -85,6 +92,7 @@ function normalize(data: Partial<PublicConfig> | null): PublicConfig {
   const src = data ?? {};
   return {
     features: { ...DEFAULT_CONFIG.features, ...(src.features ?? {}) },
+    auth: { ...DEFAULT_CONFIG.auth, ...(src.auth ?? {}) },
     payment: { ...DEFAULT_CONFIG.payment, ...(src.payment ?? {}) },
     commerce: { ...DEFAULT_CONFIG.commerce, ...(src.commerce ?? {}) },
     media: { ...DEFAULT_CONFIG.media, ...(src.media ?? {}) },

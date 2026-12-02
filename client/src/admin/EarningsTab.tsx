@@ -145,7 +145,7 @@ function SummaryCards({ data }: { data: EarningsData }) {
       <Panel className="md:col-span-2" title={`Charge outcomes · last ${EARNINGS_DAYS} days`}>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <Stat label="Paid" value={data.paid} tone="ok" />
-          <Stat label="Pending" value={data.pending} tone={data.pending > 0 ? 'warn' : undefined} hint="manual approval" />
+          <Stat label="Pending" value={data.pending} tone={data.pending > 0 ? 'warn' : undefined} hint="awaiting owner" />
           <Stat label="Failed" value={data.failed} tone={data.failed > 0 ? 'danger' : undefined} />
           <Stat label="Expired" value={data.expired} hint="STK push timed out" />
         </div>
@@ -313,11 +313,10 @@ function ChargesLedger({ onMutated }: { onMutated: () => void }) {
       title="Payments ledger"
       hint={
         <>
-          Every payment on the platform — post purchases, room entry and premium. With STK mode the
-          Daraja callback settles these automatically (the button below is only for a callback
-          that never arrived); in Manual review mode every pending charge waits for your manual
-          approval — the buyer's phone number, amount and purpose are shown so you can match the
-          SMS.
+          Every payment on the platform — post purchases, room entry, subscriptions and premium.
+          The Daraja callback settles these automatically (the approve button below is only for a
+          callback that never arrived); the buyer's phone number, amount and purpose are shown so
+          you can verify a receipt before settling by hand.
         </>
       }
     >
@@ -548,7 +547,7 @@ function PayoutRequests({ onMutated }: { onMutated: () => void }) {
   const total = data?.total ?? 0;
 
   return (
-    <Panel title="Payout requests" hint="Weekly payouts — send each creator from the platform wallet after the M-PESA deliver lands, then approve here; reject to refund the reservation. The payout day is configurable in Settings → Creator payouts.">
+    <Panel title="Payout requests" hint="Creators can request a withdrawal any time. Send the money to their M-PESA from the platform till after the deliver lands, then approve here to mark it paid; reject to refund the reservation.">
       <ErrorBanner message={error} onDismiss={() => setError(null)} />
 
       {loading ? (

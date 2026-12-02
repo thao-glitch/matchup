@@ -27,7 +27,6 @@ import {
 } from './api';
 import { ErrorBanner, Pill } from './ui';
 import OverviewTab from './OverviewTab';
-import AuthenticateTab from './AuthenticateTab';
 import UsersTab from './UsersTab';
 import ContentTab from './ContentTab';
 import EarningsTab from './EarningsTab';
@@ -37,7 +36,6 @@ import AuditTab from './AuditTab';
 
 type TabId =
   | 'overview'
-  | 'authenticate'
   | 'users'
   | 'content'
   | 'earnings'
@@ -47,7 +45,6 @@ type TabId =
 
 const TABS: { id: TabId; label: string }[] = [
   { id: 'overview', label: 'Overview' },
-  { id: 'authenticate', label: 'Authenticate' },
   { id: 'users', label: 'Users' },
   { id: 'content', label: 'Content' },
   { id: 'earnings', label: 'Earnings' },
@@ -158,7 +155,6 @@ export default function AdminApp() {
       </nav>
 
       {tab === 'overview' && <OverviewTab />}
-      {tab === 'authenticate' && <AuthenticateTab />}
       {tab === 'users' && <UsersTab />}
       {tab === 'content' && <ContentTab />}
       {tab === 'earnings' && <EarningsTab />}

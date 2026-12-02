@@ -93,6 +93,8 @@ const SCHEMA_ACCOUNTS = `
     id                INT UNSIGNED     NOT NULL AUTO_INCREMENT,
     username          VARCHAR(24)      NOT NULL,
     password_hash     VARCHAR(128)     NOT NULL,
+    email             VARCHAR(190)     NULL DEFAULT NULL,
+    google_sub        VARCHAR(64)      NULL DEFAULT NULL,
     age               TINYINT UNSIGNED NOT NULL DEFAULT 25,
     gender            VARCHAR(16)      NOT NULL DEFAULT 'other',
     country           VARCHAR(64)      NOT NULL DEFAULT 'ZZ',
@@ -103,6 +105,7 @@ const SCHEMA_ACCOUNTS = `
     last_seen         TIMESTAMP        NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
     UNIQUE KEY uq_accounts_username (username),
+    UNIQUE KEY uq_accounts_google (google_sub),
     KEY idx_accounts_last_seen (last_seen)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
 `;
@@ -479,6 +482,10 @@ const ACCOUNT_COLUMNS = [
   ['last_ip', 'VARCHAR(45) NULL DEFAULT NULL'],
   ['avatar_key', 'VARCHAR(80) NULL DEFAULT NULL'],
   ['banner_key', 'VARCHAR(80) NULL DEFAULT NULL'],
+  // Google sign-in: the stable subject id from the ID token, plus the verified
+  // email it was issued for. Password-only accounts keep both NULL.
+  ['email', 'VARCHAR(190) NULL DEFAULT NULL'],
+  ['google_sub', 'VARCHAR(64) NULL DEFAULT NULL'],
 ];
 
 /**
@@ -730,6 +737,8 @@ async function applySchema() {
   // Existing databases predate these cleanup indexes.
   await ensureIndex('posts', 'idx_posts_media', 'media_key');
   await ensureIndex('media_blobs', 'idx_media_created', 'created_at');
+  // One Google identity can never fan out into two accounts.
+  await ensureIndex('accounts', 'uq_accounts_google', 'google_sub', { unique: true });
   await pool.query(PURGE); // one cleanup per boot too
   await pool.query(PURGE_SESSIONS).catch(() => undefined);
   await pool.query(PURGE_AUDIT).catch(() => undefined);
@@ -766,7 +775,7 @@ const ensurePostColumns = () => ensureColumns('posts', POST_COLUMNS);
 const ensureChargeColumns = () => ensureColumns('charges', CHARGE_COLUMNS);
 
 /** Add a missing index once; `CREATE INDEX IF NOT EXISTS` is not portable. */
-async function ensureIndex(table, name, columns) {
+async function ensureIndex(table, name, columns, { unique = false } = {}) {
   const [rows] = await pool.query(
     `SELECT INDEX_NAME AS name FROM INFORMATION_SCHEMA.STATISTICS
       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?
@@ -775,7 +784,9 @@ async function ensureIndex(table, name, columns) {
   );
   if (rows.length) return;
   console.warn(`[store] ${table}.${name} missing — adding it`);
-  await pool.query(`ALTER TABLE \`${table}\` ADD INDEX \`${name}\` (${columns})`);
+  await pool.query(
+    `ALTER TABLE \`${table}\` ADD ${unique ? 'UNIQUE ' : ''}INDEX \`${name}\` (${columns})`,
+  );
 }
 
 /**
@@ -963,6 +974,8 @@ function mapAccount(row) {
     id: Number(row.id),
     username: row.username,
     passwordHash: row.password_hash,
+    email: row.email || null,
+    googleSub: row.google_sub || null,
     // Suspension / entitlement / last seen address — set by the dashboard.
     banned: Boolean(row.banned_at),
     premiumUntil: row.premium_until ? new Date(row.premium_until) : null,
@@ -987,7 +1000,7 @@ function mapAccount(row) {
  * @throws `err.code === 'DUPLICATE'` when the username is already taken
  *         (the unique index is case-insensitive, so Alice/alice collide too).
  */
-async function createAccount({ username, passwordHash, profile }) {
+async function createAccount({ username, passwordHash, profile, email = null, googleSub = null }) {
   if (!pool) {
     const err = new Error('database not ready');
     err.code = 'DB_UNAVAILABLE';
@@ -996,11 +1009,13 @@ async function createAccount({ username, passwordHash, profile }) {
   try {
     const [res] = await pool.query(
       `INSERT INTO accounts
-         (username, password_hash, age, gender, country, preferred_genders, age_min, age_max)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+         (username, password_hash, email, google_sub, age, gender, country, preferred_genders, age_min, age_max)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         username,
         passwordHash,
+        email,
+        googleSub,
         profile.age,
         profile.gender,
         profile.country,
@@ -1009,7 +1024,7 @@ async function createAccount({ username, passwordHash, profile }) {
         profile.ageMax ?? 99,
       ],
     );
-    return { id: res.insertId, username, profile };
+    return { id: res.insertId, username, profile, email, googleSub };
   } catch (err) {
     if (err.code === 'ER_DUP_ENTRY') err.code = 'DUPLICATE';
     throw err;
@@ -1021,6 +1036,30 @@ async function findAccount(username) {
   if (!pool) return null;
   const [rows] = await pool.query('SELECT * FROM accounts WHERE username = ? LIMIT 1', [username]);
   return mapAccount(rows[0]);
+}
+
+/** Google sign-in: find the account bound to a stable Google subject id. */
+async function findAccountByGoogleSub(googleSub) {
+  if (!pool || !googleSub) return null;
+  const [rows] = await pool.query('SELECT * FROM accounts WHERE google_sub = ? LIMIT 1', [String(googleSub)]);
+  return mapAccount(rows[0]);
+}
+
+/** A previously email-bound account (used to link a second Google identity). */
+async function findAccountByEmail(email) {
+  if (!pool || !email) return null;
+  const [rows] = await pool.query('SELECT * FROM accounts WHERE email = ? LIMIT 1', [String(email).toLowerCase()]);
+  return mapAccount(rows[0]);
+}
+
+/** Bind a Google subject id to an existing account (one-time link). */
+async function linkGoogle(accountId, googleSub) {
+  if (!pool || !accountId || !googleSub) return false;
+  const [res] = await pool.query(
+    'UPDATE accounts SET google_sub = ? WHERE id = ? AND (google_sub IS NULL OR google_sub = ?)',
+    [String(googleSub), accountId, String(googleSub)],
+  );
+  return Boolean(res.affectedRows);
 }
 
 /**
@@ -1870,6 +1909,9 @@ module.exports = {
   savePassport,
   createAccount,
   findAccount,
+  findAccountByGoogleSub,
+  findAccountByEmail,
+  linkGoogle,
   updateAccountProfile,
   touchAccount,
   createSession,

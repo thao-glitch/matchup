@@ -60,19 +60,15 @@ const DEFAULTS = {
     minPrice: 5,
     maxPrice: 15000,
     currency: 'KES',
-    /**
-     * Manual payment review — for owners whose M-PESA is not on Daraja yet
-     * (or never will be). Every purchase opens a pending charge WITHOUT an
-     * STK push; the buyer sends the money by any M-PESA route and the owner
-     * confirms the SMS in `/admin` → Earnings. Approval settles the charge
-     * exactly like an STK callback (split, wallet, entitlement), so the
-     * platform cut and every creator payout behave identically.
-     */
-    manualEnabled: false,
-    manualDestination: '',
-    manualInstructions: '',
-    /** Creators are paid out once a week on this local day (0 = Sunday, 6 = Saturday). */
-    payoutDayOfWeek: 5,
+  },
+  /**
+   * Sign-in options beyond username + password. `googleClientId` is a public
+   * OAuth client ID (never a secret) — the browser renders Google's button
+   * with it and the server verifies the returned ID token against the same
+   * value. Empty means "Google sign-in is off" and no button is rendered.
+   */
+  auth: {
+    googleClientId: '',
   },
   /**
    * M-PESA Daraja (STK push) — secrets stay in this document, never public.
@@ -193,12 +189,15 @@ function sanitizeCommerce(raw, current) {
       cleanInt(src.maxPrice ?? base.maxPrice, 1, 1_000_000, DEFAULTS.commerce.maxPrice),
     ),
     currency: (cleanText(src.currency ?? base.currency, 3) || 'KES').toUpperCase(),
-    // Manual payment review — destination is shown to the buyer verbatim, so
-    // it is stored exactly as typed (trimmed, capped).
-    manualEnabled: cleanBool(src.manualEnabled, base.manualEnabled),
-    manualDestination: cleanText(src.manualDestination ?? base.manualDestination, 80),
-    manualInstructions: cleanText(src.manualInstructions ?? base.manualInstructions, MAX_TEXT),
-    payoutDayOfWeek: cleanInt(src.payoutDayOfWeek ?? base.payoutDayOfWeek, 0, 6, DEFAULTS.commerce.payoutDayOfWeek),
+  };
+}
+
+/** Google sign-in: a public OAuth client ID, nothing secret. */
+function sanitizeAuth(raw, current) {
+  const base = { ...(current || DEFAULTS.auth) };
+  const src = raw && typeof raw === 'object' ? raw : {};
+  return {
+    googleClientId: cleanText(src.googleClientId ?? base.googleClientId, 200).trim(),
   };
 }
 
@@ -252,16 +251,17 @@ function normalizeBaseUrl(value) {
 
 // ── Cache ────────────────────────────────────────────────────────────────────
 
-/** @type {{payment: object, features: object, commerce: object, mpesa: object}} */
+/** @type {{payment: object, features: object, commerce: object, auth: object, mpesa: object}} */
 let cache = {
   payment: { ...DEFAULTS.payment },
   features: { ...DEFAULTS.features },
   commerce: { ...DEFAULTS.commerce },
+  auth: { ...DEFAULTS.auth },
   mpesa: { ...DEFAULTS.mpesa },
 };
 let loaded = false;
 
-/** Read all four documents back from the database (defaults fill any gap). */
+/** Read all five documents back from the database (defaults fill any gap). */
 async function load() {
   try {
     const rows = await mariaStore.getSettings();
@@ -269,6 +269,7 @@ async function load() {
       payment: sanitizePayment(rows.payment, DEFAULTS.payment),
       features: sanitizeFeatures(rows.features, DEFAULTS.features),
       commerce: sanitizeCommerce(rows.commerce, DEFAULTS.commerce),
+      auth: sanitizeAuth(rows.auth, DEFAULTS.auth),
       mpesa: sanitizeMpesa(rows.mpesa, DEFAULTS.mpesa),
     };
   } catch (err) {
@@ -277,6 +278,7 @@ async function load() {
       payment: { ...DEFAULTS.payment },
       features: { ...DEFAULTS.features },
       commerce: { ...DEFAULTS.commerce },
+      auth: { ...DEFAULTS.auth },
       mpesa: { ...DEFAULTS.mpesa },
     };
   }
@@ -294,21 +296,24 @@ function isLoaded() {
 }
 
 /** Persist a patch and refresh the cache in the same call. */
-async function save({ payment, features, commerce, mpesa } = {}) {
+async function save({ payment, features, commerce, auth, mpesa } = {}) {
   const next = {
     payment: cache.payment,
     features: cache.features,
     commerce: cache.commerce,
+    auth: cache.auth,
     mpesa: cache.mpesa,
   };
   if (payment !== undefined) next.payment = sanitizePayment(payment, cache.payment);
   if (features !== undefined) next.features = sanitizeFeatures(features, cache.features);
   if (commerce !== undefined) next.commerce = sanitizeCommerce(commerce, cache.commerce);
+  if (auth !== undefined) next.auth = sanitizeAuth(auth, cache.auth);
   if (mpesa !== undefined) next.mpesa = sanitizeMpesa(mpesa, cache.mpesa);
 
   if (payment !== undefined) await mariaStore.putSetting('payment', next.payment);
   if (features !== undefined) await mariaStore.putSetting('features', next.features);
   if (commerce !== undefined) await mariaStore.putSetting('commerce', next.commerce);
+  if (auth !== undefined) await mariaStore.putSetting('auth', next.auth);
   if (mpesa !== undefined) await mariaStore.putSetting('mpesa', next.mpesa);
 
   cache = next;
@@ -321,6 +326,7 @@ function adminView() {
     payment: { ...cache.payment },
     features: { ...cache.features },
     commerce: { ...cache.commerce },
+    auth: { ...cache.auth },
     mpesa: maskMpesa(cache.mpesa),
   };
 }
@@ -331,9 +337,11 @@ function adminView() {
  * renders, plus the switches that decide what the lobby shows.
  */
 function publicConfig() {
-  const { payment, features, commerce, mpesa } = cache;
+  const { payment, features, commerce, auth, mpesa } = cache;
   return {
     features: { ...features },
+    /** Google sign-in is available only when the owner has pasted a client ID. */
+    auth: { googleClientId: String(auth.googleClientId || '').trim() },
     payment: {
       enabled: Boolean(payment.enabled && features.premium),
       amount: payment.amount,
@@ -367,18 +375,6 @@ function publicConfig() {
           mpesa.shortcode &&
           mpesa.passkey,
       ),
-      /**
-       * Manual review mode — the buyer needs to know where to send the
-       * money and why the charge is not a PIN prompt. `destination` is a
-       * public M-PESA address by design; the owner controls what it says.
-       */
-      manualPayments: {
-        enabled: Boolean(commerce.manualEnabled),
-        destination: String(commerce.manualDestination || '').trim(),
-        instructions: String(commerce.manualInstructions || '').trim(),
-      },
-      /** Weekly payout day — creators are paid out once a week on this day. */
-      payouts: { dayOfWeek: Number(commerce.payoutDayOfWeek) || 5 },
     },
   };
 }
@@ -395,6 +391,7 @@ module.exports = {
   sanitizePayment,
   sanitizeFeatures,
   sanitizeCommerce,
+  sanitizeAuth,
   sanitizeMpesa,
   maskMpesa,
 };

@@ -564,8 +564,7 @@ async function getChargeByCheckout(checkoutRequestId) {
 /**
  * The still-open charge for one buyer + one thing (idempotent creation).
  * `windowMinutes` bounds how old a pending row may be and still be reused —
- * 5 min after an STK prompt, 30 min in manual review (there is no callback
- * racing us; the owner may take that long to see the SMS).
+ * an STK prompt dies after 5 minutes, so a later tap must open a new row.
  */
 async function findOpenCharge({ purpose, refId, buyerId, windowMinutes = 5 } = {}) {
   const window = Math.min(60, Math.max(1, Number(windowMinutes) || 5));

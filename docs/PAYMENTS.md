@@ -60,51 +60,33 @@ number on Safaricom's side — either way the cash ends on your personal line.
 
 ---
 
-## 2. Manual review mode — for when there is no Daraja at all
+## 2. Payouts — creators withdraw any time
 
-Some owners don't have a Paybill or Till (and the Pochi la Biashara they do
-have is not supported by STK push — it is a manual product only). Until you
-do, the app runs a **manual payment review** instead of firing a PIN prompt:
+There is one payment method on the platform: the STK push above. There is no
+manual/Pochi fallback and nothing for you to approve before a buyer gets what
+they paid for — the Daraja callback settles the charge by itself.
 
-1. Turn on **`/admin` → Settings → Manual payments → Manual payment review**.
-   Set the **destination** (e.g. your Pochi number) and the short instructions
-   shown to every buyer. Off → the app is exactly as described above.
-2. A buyer presses Pay: no PIN prompt appears on their phone. Instead the
-   screen shows them the amount, the exact number to send it to, their own
-   phone number and a reference. They send the money any way M-PESA allows
-   (Pochi, pay-someone, Airtel Money — whatever reaches the destination).
-   Every paid post is timed: the creator picks the window (15 min → 24 h) when
-   they publish, and a purchase grants exactly that window — nothing is ever
-   "forever". The window renews by buying again, extended from the later of
-   now or the existing expiry.
-3. The purchase appears in **`/admin` → Authenticate** as a **pending card** — the
-   buyer's phone number sits top and centre in mono type, along with the amount,
-   the purpose (`post` / `room` / `sub` / `premium`) and what they're buying, so
-   matching the SMS takes less than a glance. Rows tint amber after five minutes
-   and red after ten so nothing ever sits unread — and the tab polls live (every
-   2 s) so the row appears *while the SMS buzz happens*, without you refreshing.
-   You can leave this screen up as your always-on desk.
-4. **Approve it** (single tap — "Approve — unlock access") or reject it.
-   Approval calls the same `settle()` the STK callback would — the platform cut
-   is taken, the creator's wallet is credited with the net, and the buyer gets
-   whatever they bought (post unlocked / room entered / subscription activated /
-   premium), all instantly on their screen. Rejecting marks it failed and the
-   buyer gets nothing — Reject requires a confirmation step precisely because it
-   cannot be undone. Every decision is audited in `/admin` → Audit. The same
-   pending charges are also visible under `/admin` → Earnings → Charges, which
-   exists for cross-checking and corrections.
-5. **Payouts are weekly**: every creator is paid once a week, on the day set in
-   **Settings → Creator payouts** (default Friday). A creator requests a withdrawal
-   in `/wallet` at any time, it lands in **Earnings → Payout requests** as pending
-   (and on-screen for creators: "Payouts are sent once a week, every <day>"); on
-   payout day you send the money by M-PESA (Pochi: *Move money → Send money*)
-   and approve each request — or reject to refund it to their in-app wallet.
+The creator's half works like this:
 
-Honest limits: **nothing is automatic** — every payment and every payout
-needs your eye and a tap. It does not scale past a handful of transactions a
-day, it relies on you matching SMS by phone + amount, and buyers cannot have
-a guaranteed-instant purchase. The moment you have Daraja credentials, turn
-the toggle off and switch to STK push — no data migration, no redeploy.
+1. When a charge settles, the platform keeps its commission (set under
+   **Settings → Social & commissions** in `commerce.commissionRate`, 15% by
+   default) and the **net** is credited to the creator's wallet immediately. On
+   a KES 100 sale at 15%, KES 85 reaches the creator.
+2. The creator opens **`/wallet`** and requests a withdrawal **at any time** —
+   there is no weekly window and no payout day. The amount is reserved the
+   instant the request is made (`balance >= amount`), so the same shilling can
+   never be requested twice.
+3. The request appears in **`/admin` → Earnings → Payout requests** with the
+   creator's M-PESA number and amount. Send the money from the platform's
+   till/balance to that number, then **approve** the request to mark it paid.
+   **Reject** puts the reservation back into their wallet, untouched.
+4. Everything is audited in `/admin` → Audit, and the creator sees each entry
+   (sale, adjustment, payout) on the wallet statement.
+
+Because payouts are sent by you rather than by a B2C API, creators can withdraw
+any amount from KES 1 — but remember M-PESA charges per send, so waiting for a
+larger balance is usually cheaper for both sides. The platform's share never
+enters a creator's wallet: the split happens once, at settlement.
 
 ## 3. How the app is wired
 
@@ -120,9 +102,9 @@ purchases and room entry alike:
    for an already-configured deployment, but Safaricom refuses to *accept* a
    new callback URL containing `mpesa`).
 3. **`settle()` flips `pending → paid`.** That UPDATE carries a
-   `WHERE status = 'pending'`, so the callback, a status poll and a manual
-   dashboard click can all race it and exactly one of them wins — nobody is
-   ever charged twice, and nobody is ever granted premium twice.
+   `WHERE status = 'pending'`, so the callback and the status poll can race it
+   and exactly one wins — nobody is ever charged twice, and no creator wallet is
+   ever credited twice.
 4. **Polling is the safety net.** Callbacks get lost (firewalls, restarts,
    tunnel changes), so while the charge is pending the client polls it and
    the server asks Daraja's query endpoint directly after giving the callback
@@ -144,6 +126,27 @@ immediately for every visitor. No redeploy, no code change.
 
 **Premium subscription** — the price, the number of days granted, the product
 name on the button, and the wording shown under it.
+
+**Google sign-in**
+
+Paste a Google **OAuth Web client ID** under **Settings → Google sign-in** to
+add "Continue with Google" to sign-in and sign-up. It is a public identifier,
+not a secret. One-time setup in Google Cloud Console:
+
+1. <https://console.cloud.google.com> → create (or pick) a project.
+2. APIs & Services → **OAuth consent screen** → External: app name, support
+   email, developer contact. Publish the app when you are ready for real users.
+3. Credentials → **Create credentials → OAuth client ID → Web application**.
+4. **Authorized JavaScript origins** — add `https://matchup-mu.vercel.app` and
+   (for local work) `http://localhost:5173`. No redirect URI is needed: the app
+   uses Google Identity Services' ID-token flow.
+5. Copy the client ID into the field and save. Leave it empty to turn the
+   button off everywhere.
+
+The browser gets a signed ID token from Google; the server verifies it against
+the same client ID, checks that the email is verified, then creates or links
+the account. A brand-new Google account still chooses a username, age, gender,
+country and preferences — Google supplies identity, not the matching profile.
 
 **M-PESA (Daraja)**
 
