@@ -84,8 +84,24 @@ export default function CameraCapture({ open, kind, onClose, onCapture }: Props)
         return;
       }
 
+      let timer: number | undefined;
       try {
-        const stream = await startCamera({ facing: nextFacing, deviceId: nextDeviceId });
+        const stream = await Promise.race([
+          startCamera({ facing: nextFacing, deviceId: nextDeviceId }),
+          new Promise<never>((_, reject) => {
+            timer = window.setTimeout(
+              () =>
+                reject(
+                  new CameraError(
+                    'unknown',
+                    'The camera did not respond. Check camera permissions, or upload a photo/video instead.',
+                  ),
+                ),
+              12000,
+            );
+          }),
+        ]);
+        if (timer) window.clearTimeout(timer);
         if (sessionRef.current !== session) {
           stopStream(stream);
           return;
@@ -101,6 +117,7 @@ export default function CameraCapture({ open, kind, onClose, onCapture }: Props)
         const found = await listCameras();
         if (sessionRef.current === session) setDevices(found);
       } catch (err) {
+        if (timer) window.clearTimeout(timer);
         if (sessionRef.current !== session) return;
         setStarting(false);
         setError(
