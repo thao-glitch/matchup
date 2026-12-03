@@ -118,6 +118,10 @@ function mapWallet(row) {
 
 function mapEntry(row) {
   if (!row) return null;
+  // Rows written before the destination-phone column existed carry the
+  // number only inside the memo ("Payout to 2547…"). Recover it so a legacy
+  // reservation can still be paid by B2C and shown in the dashboard.
+  const memoPhone = String(row.memo || '').match(/\b(254(?:7|1)\d{8})\b/);
   return {
     id: Number(row.id),
     accountId: Number(row.account_id),
@@ -126,7 +130,7 @@ function mapEntry(row) {
     status: row.status,
     chargeId: row.charge_id == null ? null : Number(row.charge_id),
     memo: row.note || row.memo || null,
-    phone: row.phone || null,
+    phone: row.phone || (memoPhone ? memoPhone[1] : null),
     providerRef: row.provider_ref || null,
     providerConversation: row.provider_conversation || null,
     receipt: row.receipt || null,
