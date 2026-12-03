@@ -207,7 +207,7 @@ export default function WalletPage({ account, config, requireAuth }: PageProps) 
             <div className="rounded-xl border border-white/10 bg-surface-3/50 px-3 py-2.5">
               <p className="text-[11px] uppercase tracking-wide text-muted">Paid out</p>
               <p className="mt-0.5 text-sm font-semibold tabular-nums text-ink">
-                {formatKes(wallet?.lifetimeOut ?? 0)}
+                {formatKes(wallet?.paidOut ?? wallet?.lifetimeOut ?? 0)}
               </p>
             </div>
           </div>

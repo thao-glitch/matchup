@@ -99,6 +99,13 @@ Creators can withdraw any amount from KES 1. M-PESA charges per send, so
 waiting for a larger balance is usually cheaper for both sides. The platform's
 share never enters a creator's wallet: the split happens once, at settlement.
 
+**Your cash position** is on the same Earnings screen: *Collected in M-PESA*
+(paid charges minus approved payouts), *Owed to creators* (wallet balances plus
+pending payout reservations), and *Your earnings* (the difference). It is an
+estimate from the app's own rows and is labelled **before M-PESA fees** —
+Safaricom's transaction charges, taxes and any money moved outside the app are
+not in the ledger.
+
 ### Turning on instant payouts (B2C)
 
 B2C is a **separate Daraja product** from STK push. STK only collects money;

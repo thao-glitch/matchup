@@ -106,7 +106,12 @@ function mapWallet(row) {
     username: row.username || '',
     balance: num(row.balance),
     lifetimeIn: num(row.lifetime_in),
+    /** Reserved + approved withdrawals (kept for existing callers). */
     lifetimeOut: num(row.lifetime_out),
+    /** Approved withdrawals only — money that actually left the owner. */
+    paidOut: num(row.paid_out),
+    /** Pending reservations not yet paid. */
+    pendingOut: num(row.pending_out),
     updatedAt: iso(row.updated_at),
   };
 }
@@ -1006,7 +1011,11 @@ async function getWallet(accountId) {
   if (!id) return null;
   await query('INSERT IGNORE INTO wallets (account_id) VALUES (?)', [id]);
   const rows = await query(
-    `SELECT w.*, a.username AS username
+    `SELECT w.*, a.username AS username,
+            (SELECT COALESCE(SUM(-e.amount), 0) FROM wallet_entries e
+              WHERE e.account_id = w.account_id AND e.kind = 'withdrawal' AND e.status = 'approved') AS paid_out,
+            (SELECT COALESCE(SUM(-e.amount), 0) FROM wallet_entries e
+              WHERE e.account_id = w.account_id AND e.kind = 'withdrawal' AND e.status = 'pending') AS pending_out
        FROM wallets w LEFT JOIN accounts a ON a.id = w.account_id
       WHERE w.account_id = ?`,
     [id],
@@ -1024,7 +1033,11 @@ async function listWallets({ page = 1, size = 25, q = '' } = {}) {
     params,
   );
   const rows = await query(
-    `SELECT w.*, a.username AS username
+    `SELECT w.*, a.username AS username,
+            (SELECT COALESCE(SUM(-e.amount), 0) FROM wallet_entries e
+              WHERE e.account_id = w.account_id AND e.kind = 'withdrawal' AND e.status = 'approved') AS paid_out,
+            (SELECT COALESCE(SUM(-e.amount), 0) FROM wallet_entries e
+              WHERE e.account_id = w.account_id AND e.kind = 'withdrawal' AND e.status = 'pending') AS pending_out
        FROM wallets w LEFT JOIN accounts a ON a.id = w.account_id
        ${where}
       ORDER BY w.balance DESC, w.account_id ASC
@@ -1270,7 +1283,6 @@ async function walletStats() {
   const [row] = await query(
     `SELECT COALESCE(SUM(balance), 0) AS held,
             COALESCE(SUM(lifetime_in), 0) AS earned,
-            COALESCE(SUM(lifetime_out), 0) AS paid_out,
             COUNT(*) AS wallets
        FROM wallets`,
   );
@@ -1278,10 +1290,17 @@ async function walletStats() {
     `SELECT COUNT(*) AS count, COALESCE(SUM(-amount), 0) AS amount
        FROM wallet_entries WHERE kind = 'withdrawal' AND status = 'pending'`,
   );
+  // Only approved withdrawals have actually left the owner's M-PESA. A
+  // pending reservation is still cash in hand, even though it is already
+  // deducted from the creator's spendable wallet balance.
+  const [paid] = await query(
+    `SELECT COALESCE(SUM(-amount), 0) AS amount
+       FROM wallet_entries WHERE kind = 'withdrawal' AND status = 'approved'`,
+  );
   return {
     held: num(row?.held),
     earned: num(row?.earned),
-    paidOut: num(row?.paid_out),
+    paidOut: num(paid?.amount),
     wallets: Number(row?.wallets) || 0,
     pendingPayouts: Number(pending?.count) || 0,
     pendingAmount: num(pending?.amount),

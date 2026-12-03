@@ -370,7 +370,7 @@ export function AccountInspectorModal({
                 </strong>
                 {wallet ? (
                   <span className="ml-2 text-[11px] text-muted">
-                    (earned {formatKes(wallet.lifetimeIn)} · paid out {formatKes(wallet.lifetimeOut)})
+                    (earned {formatKes(wallet.lifetimeIn)} · paid out {formatKes(wallet.paidOut ?? wallet.lifetimeOut)})
                   </span>
                 ) : null}
               </Row>

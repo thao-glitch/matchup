@@ -310,7 +310,12 @@ export interface WalletRow {
   username: string;
   balance: number;
   lifetimeIn: number;
+  /** Reserved + approved withdrawals. */
   lifetimeOut: number;
+  /** Approved withdrawals only. */
+  paidOut: number;
+  /** Pending reservations not yet paid. */
+  pendingOut: number;
   updatedAt: string | null;
 }
 
@@ -343,6 +348,8 @@ export interface EarningsData {
   expired: number;
   byDay: { day: string; count: number; gross: number; commission: number }[];
   wallets: { held: number; earned: number; paidOut: number; wallets: number; pendingPayouts: number; pendingAmount: number };
+  /** Owner cash position estimated from paid charges and approved payouts. */
+  owner: { cashIn: number; owed: number; earnings: number };
   withdrawals: WalletEntryRow[];
 }
 

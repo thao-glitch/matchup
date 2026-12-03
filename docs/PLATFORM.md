@@ -361,7 +361,7 @@ Contact details are revealed only to the two participants after payment.
 | PATCH | `/api/admin/rooms/:id` | `{ status: 'live'\|'ended' }` — ending a room closes it live |
 | GET | `/api/admin/circles?page=&size=` | every friend circle + member count |
 | GET | `/api/admin/bookings?status=&page=&size=` | every paid 1:1 booking/order |
-| GET | `/api/admin/earnings` | `{ gross, commission, net, paid, pending, failed, byDay: [{day,count,gross,commission}], withdrawals: [{id,username,amount,phone,status,createdAt}] }` |
+| GET | `/api/admin/earnings` | `{ gross, commission, net, paid, pending, failed, byDay: [{day,count,gross,commission}], wallets: { held, earned, paidOut, pendingAmount, … }, owner: { cashIn, owed, earnings }, withdrawals: [{id,username,amount,phone,status,createdAt}] }` |
 | GET | `/api/admin/wallets` | `{ items: Wallet[] }` |
 | POST | `/api/admin/wallets/adjust` | `{ accountId, amount, memo }` → `{ wallet }` |
 | PATCH | `/api/admin/wallet-entries/:id` | `{ status: 'approved'\|'rejected' }` — rejects refund the reservation |

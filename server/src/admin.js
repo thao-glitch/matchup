@@ -593,7 +593,26 @@ async function earnings({ days = 30 } = {}) {
     socialStore.walletStats(),
     socialStore.listWalletEntries({ status: 'pending', size: 50 }),
   ]);
-  return { ...charges, wallets, withdrawals: withdrawals.items };
+  // The owner's cash position, estimated from platform rows only:
+  //   • collected = every paid charge (all time),
+  //   • paid out = approved withdrawals (pending ones are still in hand),
+  //   • owed = creator wallet balances + pending payout reservations,
+  //   • earnings = collected − paid out − owed.
+  // M-PESA's own transaction fees/taxes are not in the app, so this is
+  // labelled "before M-PESA fees" in the dashboard.
+  const round = (value) => Math.round((Number(value) || 0) * 100) / 100;
+  const cashIn = round(charges.gross - wallets.paidOut);
+  const owed = round(wallets.held + wallets.pendingAmount);
+  return {
+    ...charges,
+    wallets,
+    owner: {
+      cashIn,
+      owed,
+      earnings: round(cashIn - owed),
+    },
+    withdrawals: withdrawals.items,
+  };
 }
 
 async function listWallets(query) {

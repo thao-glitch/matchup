@@ -119,13 +119,35 @@ export default function EarningsTab() {
 function SummaryCards({ data }: { data: EarningsData }) {
   return (
     <div className="grid gap-4 md:grid-cols-2">
-      <Panel title="Collected" hint={`${data.count} settled charges · last ${EARNINGS_DAYS} days`}>
+      <Panel title="Collected" hint={`${data.count} charges · all time`}>
         {/* 2 columns under `sm`: "Ksh 1,250,000" overflows a 4-up cell on a
             phone — the same reason Overview's payment panel does it. */}
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
           <Stat label="Gross collected" value={formatKes(data.gross)} />
           <Stat label="Commission / tax kept" value={formatKes(data.commission)} tone="accent" hint={`${data.paid} paid`} />
           <Stat label="Paid to creators" value={formatKes(data.net)} tone="ok" hint="credited to wallets" />
+        </div>
+      </Panel>
+
+      <Panel title="Your account" hint="Estimated from settled charges and approved payouts — before M-PESA fees.">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+          <Stat
+            label="Collected in M-PESA"
+            value={formatKes(data.owner.cashIn)}
+            hint="gross minus paid out"
+          />
+          <Stat
+            label="Owed to creators"
+            value={formatKes(data.owner.owed)}
+            tone={data.owner.owed > 0 ? 'warn' : undefined}
+            hint="wallets + pending payouts"
+          />
+          <Stat
+            label="Your earnings"
+            value={formatKes(data.owner.earnings)}
+            tone="accent"
+            hint="platform share"
+          />
         </div>
       </Panel>
 
@@ -138,11 +160,11 @@ function SummaryCards({ data }: { data: EarningsData }) {
             hint={formatKes(data.wallets.pendingAmount)}
           />
           <Stat label="Held in wallets" value={formatKes(data.wallets.held)} hint="owed to creators" />
-          <Stat label="Paid out lifetime" value={formatKes(data.wallets.paidOut)} />
+          <Stat label="Paid out" value={formatKes(data.wallets.paidOut)} hint="approved payouts" />
         </div>
       </Panel>
 
-      <Panel className="md:col-span-2" title={`Charge outcomes · last ${EARNINGS_DAYS} days`}>
+      <Panel className="md:col-span-2" title="Charge outcomes · all time">
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <Stat label="Paid" value={data.paid} tone="ok" />
           <Stat label="Pending" value={data.pending} tone={data.pending > 0 ? 'warn' : undefined} hint="awaiting owner" />
@@ -771,13 +793,14 @@ function WalletsPanel({ onMutated }: { onMutated: () => void }) {
       {data && total > 0 ? (
         <>
           <div className={`overflow-x-auto ${loading ? 'opacity-60' : ''} transition-opacity`}>
-            <table className="w-full min-w-[720px]">
+            <table className="w-full min-w-[820px]">
               <thead className="border-b border-white/10">
                 <tr>
                   <th className={TH}>Creator</th>
                   <th className={TH}>Balance</th>
                   <th className={TH}>Lifetime in</th>
-                  <th className={TH}>Lifetime out</th>
+                  <th className={TH}>Paid out</th>
+                  <th className={TH}>Pending</th>
                   <th className={TH}>Updated</th>
                   <th className={`${TH} text-right`}>Actions</th>
                 </tr>
@@ -794,7 +817,10 @@ function WalletsPanel({ onMutated }: { onMutated: () => void }) {
                         {formatKes(wallet.balance)}
                       </td>
                       <td className={`${TD} whitespace-nowrap tabular-nums text-ok`}>{formatKes(wallet.lifetimeIn)}</td>
-                      <td className={`${TD} whitespace-nowrap tabular-nums text-muted`}>{formatKes(wallet.lifetimeOut)}</td>
+                      <td className={`${TD} whitespace-nowrap tabular-nums text-muted`}>{formatKes(wallet.paidOut)}</td>
+                      <td className={`${TD} whitespace-nowrap tabular-nums text-warn`}>
+                        {wallet.pendingOut > 0 ? formatKes(wallet.pendingOut) : '—'}
+                      </td>
                       <td className={`${TD} whitespace-nowrap text-muted`}>{timeAgo(wallet.updatedAt)}</td>
                       <td className={TD}>
                         <div className="flex items-center justify-end">
@@ -816,7 +842,7 @@ function WalletsPanel({ onMutated }: { onMutated: () => void }) {
                     </tr>
                     {adjusting === wallet.accountId && (
                       <tr className="bg-white/5">
-                        <td className={`${TD} text-xs text-muted`} colSpan={6}>
+                        <td className={`${TD} text-xs text-muted`} colSpan={7}>
                           <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
                             <div className="sm:w-40">
                               <span className="label">Amount (±KES)</span>

@@ -92,7 +92,12 @@ export interface Wallet {
   username: string;
   balance: number;
   lifetimeIn: number;
+  /** Reserved + approved withdrawals. */
   lifetimeOut: number;
+  /** Approved withdrawals only. */
+  paidOut?: number;
+  /** Pending reservations not yet paid. */
+  pendingOut?: number;
   updatedAt: string | null;
 }
 
