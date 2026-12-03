@@ -53,8 +53,10 @@ export default function AuthDialog({ context, onSignedIn, onDismiss }: AuthDialo
   const [mode, setMode] = useState<'signin' | 'signup'>('signin');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [age, setAge] = useState(25);
-  const [gender, setGender] = useState<Gender>('female');
+  // No invented defaults: age and gender start unanswered so nobody can
+  // save the form without choosing for themselves.
+  const [age, setAge] = useState(0);
+  const [gender, setGender] = useState<Gender | ''>('');
   const [country, setCountry] = useState(() => guessCountry());
   const [prefs, setPrefs] = useState<Preference[]>(['any']);
   const [ageMin, setAgeMin] = useState(18);
@@ -88,6 +90,7 @@ export default function AuthDialog({ context, onSignedIn, onDismiss }: AuthDialo
     if (username.trim().length < 2) return 'Pick a username with at least 2 characters.';
     if (requirePassword && password.length < 8) return 'Password must be at least 8 characters.';
     if (!Number.isFinite(age) || age < 18 || age > 99) return 'You must be 18 or older.';
+    if (!gender) return 'Select your gender.';
     if (!country) return 'Select your country.';
     if (ageMin > ageMax) return 'Minimum age must be lower than maximum age.';
     if (age < ageMin || age > ageMax) {
@@ -100,7 +103,7 @@ export default function AuthDialog({ context, onSignedIn, onDismiss }: AuthDialo
     return {
       username: username.trim(),
       age,
-      gender,
+      gender: gender as Gender,
       country,
       preferredGenders: prefs.length ? prefs : ['any'],
       ageMin,
@@ -242,7 +245,15 @@ export default function AuthDialog({ context, onSignedIn, onDismiss }: AuthDialo
             onNewUser={(user) => {
               setGoogleUser(user);
               setUsername(user.username);
-              setCountry((current) => current || guessCountry());
+              // The server's Google row is a placeholder (`age 25`, `other`,
+              // `ZZ`); make every real detail an explicit choice.
+              setAge(0);
+              setGender('');
+              setCountry(user.profile.country === 'ZZ' ? '' : user.profile.country);
+              setPrefs(user.profile.preferredGenders?.length ? user.profile.preferredGenders : ['any']);
+              setAgeMin(user.profile.ageMin ?? 18);
+              setAgeMax(user.profile.ageMax ?? 60);
+              setPassword('');
               setMode('signup');
               setError(null);
             }}
@@ -267,6 +278,9 @@ export default function AuthDialog({ context, onSignedIn, onDismiss }: AuthDialo
                 value={age}
                 onChange={(event) => changeAge(Number(event.target.value))}
               >
+                <option value={0} disabled>
+                  Select your age…
+                </option>
                 {AGES.map((n) => (
                   <option key={n} value={n}>
                     {n}
@@ -284,6 +298,9 @@ export default function AuthDialog({ context, onSignedIn, onDismiss }: AuthDialo
                 value={gender}
                 onChange={(event) => setGender(event.target.value as Gender)}
               >
+                <option value="" disabled>
+                  Select your gender…
+                </option>
                 {GENDERS.map((g) => (
                   <option key={g} value={g}>
                     {GENDER_LABEL[g]}

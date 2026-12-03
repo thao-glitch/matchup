@@ -108,11 +108,28 @@ const DEFAULTS = {
     baseUrl: 'https://sandbox.safaricom.co.ke',
     callbackUrl: '',
     description: 'Matchup',
+    /**
+     * Instant creator payouts (Daraja B2C).
+     *
+     * STK push only collects money; sending it back to a creator's phone is a
+     * different Daraja product: B2C. When these fields are complete every
+     * withdrawal is paid out immediately instead of waiting for an admin to
+     * open the M-PESA app. `payoutsEnabled` is the owner's switch; the
+     * credential fields come from the M-PESA Business portal (API operator
+     * with the ORG B2C API Initiator role) — never from the STK app keys.
+     */
+    payoutsEnabled: true,
+    payoutShortcode: '',
+    initiatorName: '',
+    securityCredential: '',
+    payoutResultUrl: '',
+    payoutTimeoutUrl: '',
+    payoutRemarks: 'Matchup payout',
   },
 };
 
 /** Fields in `mpesa` that are secrets: masked on read, ignored when masked. */
-const MPESA_SECRETS = ['consumerKey', 'consumerSecret', 'passkey'];
+const MPESA_SECRETS = ['consumerKey', 'consumerSecret', 'passkey', 'securityCredential'];
 const MASK = '••••••••';
 
 /** Longest string a setting may hold — anything more is truncated, not rejected. */
@@ -234,6 +251,14 @@ function sanitizeMpesa(raw, current) {
     baseUrl: normalizeBaseUrl(cleanText(src.baseUrl ?? base.baseUrl, 120) || DEFAULTS.mpesa.baseUrl),
     callbackUrl: cleanText(src.callbackUrl ?? base.callbackUrl, 240),
     description: cleanText(src.description ?? base.description, 40) || DEFAULTS.mpesa.description,
+    payoutsEnabled: cleanBool(src.payoutsEnabled ?? base.payoutsEnabled, base.payoutsEnabled),
+    payoutShortcode: (pick('payoutShortcode', 24) || '').replace(/[^A-Za-z0-9]/g, ''),
+    initiatorName: cleanText(src.initiatorName ?? base.initiatorName, 80),
+    securityCredential: pick('securityCredential', 600),
+    payoutResultUrl: cleanText(src.payoutResultUrl ?? base.payoutResultUrl, 240),
+    payoutTimeoutUrl: cleanText(src.payoutTimeoutUrl ?? base.payoutTimeoutUrl, 240),
+    payoutRemarks:
+      cleanText(src.payoutRemarks ?? base.payoutRemarks, 100) || DEFAULTS.mpesa.payoutRemarks,
   };
 }
 
@@ -380,6 +405,16 @@ function publicConfig() {
           mpesa.consumerSecret &&
           mpesa.shortcode &&
           mpesa.passkey,
+      ),
+      /** True when creator withdrawals are paid automatically via Daraja B2C. */
+      payoutsReady: Boolean(
+        mpesa.enabled &&
+          mpesa.payoutsEnabled &&
+          mpesa.consumerKey &&
+          mpesa.consumerSecret &&
+          (mpesa.payoutShortcode || mpesa.shortcode) &&
+          mpesa.initiatorName &&
+          mpesa.securityCredential,
       ),
     },
   };

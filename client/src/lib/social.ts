@@ -436,8 +436,20 @@ export function getWallet(): Promise<{ wallet: Wallet; entries: WalletEntry[] }>
   return request<{ wallet: Wallet; entries: WalletEntry[] }>('/wallet');
 }
 
-export function withdraw(input: { phone: string; amount: number }): Promise<{ entry: WalletEntry }> {
-  return request<{ entry: WalletEntry }>('/wallet/withdraw', { method: 'POST', body: input });
+export function withdraw(input: { phone: string; amount: number }): Promise<{
+  entry: WalletEntry;
+  /** True when Daraja B2C accepted the payout immediately. */
+  instant?: boolean;
+  /** True when M-PESA may still be processing an unconfirmed submission. */
+  pending?: boolean;
+}> {
+  return request<{ entry: WalletEntry; instant?: boolean; pending?: boolean }>(
+    '/wallet/withdraw',
+    {
+      method: 'POST',
+      body: input,
+    },
+  );
 }
 
 // ── Rooms ────────────────────────────────────────────────────────────────────

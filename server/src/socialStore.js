@@ -121,6 +121,12 @@ function mapEntry(row) {
     status: row.status,
     chargeId: row.charge_id == null ? null : Number(row.charge_id),
     memo: row.note || row.memo || null,
+    phone: row.phone || null,
+    providerRef: row.provider_ref || null,
+    providerConversation: row.provider_conversation || null,
+    receipt: row.receipt || null,
+    resultCode: row.result_code == null ? null : String(row.result_code),
+    resultDesc: row.result_desc || null,
     createdAt: iso(row.created_at),
   };
 }
@@ -1062,24 +1068,34 @@ async function creditWallet(accountId, amount, { kind = 'sale', chargeId = null,
  *
  * @returns {Promise<object|null>} the ledger row, or null when short of funds
  */
-async function reserveWithdrawal(accountId, amount, { phone = '', memo = null } = {}) {
+async function reserveWithdrawal(accountId, amount, { phone = '', memo = null, providerRef = null } = {}) {
   const id = Number(accountId);
   const value = num(amount);
   if (!id || value <= 0) return null;
-  await query('INSERT IGNORE INTO wallets (account_id) VALUES (?)', [id]);
-  const res = await query(
-    `UPDATE wallets SET balance = balance - ?, lifetime_out = lifetime_out + ?
-      WHERE account_id = ? AND balance >= ?`,
-    [value, value, id, value],
-  );
-  if (Number(res.affectedRows) === 0) return null;
-  const entry = await query(
-    `INSERT INTO wallet_entries (account_id, amount, kind, status, memo)
-     VALUES (?, ?, 'withdrawal', 'pending', ?)`,
-    [id, -value, (memo || `Payout to ${phone}`).slice(0, 160)],
-  );
-  const rows = await query('SELECT * FROM wallet_entries WHERE id = ?', [entry.insertId]);
-  return mapEntry(rows[0]);
+  // Balance check, reservation, and ledger row are one transaction: a failure
+  // between them can neither strand money nor leave an untracked payout.
+  return mariaStore.withTransaction(async (conn) => {
+    await conn.query('INSERT IGNORE INTO wallets (account_id) VALUES (?)', [id]);
+    const [res] = await conn.query(
+      `UPDATE wallets SET balance = balance - ?, lifetime_out = lifetime_out + ?
+        WHERE account_id = ? AND balance >= ?`,
+      [value, value, id, value],
+    );
+    if (Number(res.affectedRows) === 0) return null;
+    const [entry] = await conn.query(
+      `INSERT INTO wallet_entries (account_id, amount, kind, status, memo, phone, provider_ref)
+       VALUES (?, ?, 'withdrawal', 'pending', ?, ?, ?)`,
+      [
+        id,
+        -value,
+        (memo || `Payout to ${phone}`).slice(0, 160),
+        phone ? String(phone).slice(0, 24) : null,
+        providerRef ? String(providerRef).slice(0, 80) : null,
+      ],
+    );
+    const [rows] = await conn.query('SELECT * FROM wallet_entries WHERE id = ?', [entry.insertId]);
+    return mapEntry(rows[0]);
+  });
 }
 
 async function getWalletEntry(id) {
@@ -1121,26 +1137,102 @@ async function listWalletEntries({ accountId = null, status = '', page = 1, size
 }
 
 /**
- * Resolve a pending withdrawal: `approved` keeps the reservation (money left),
- * `rejected` hands it back to the balance.
+ * Resolve a pending withdrawal:
+ *   • `approved` keeps the reservation (the money reached the phone),
+ *   • `rejected` / `failed` hands it back to the balance.
+ *
+ * Meta fields let the B2C callback record the Safaricom receipt and the
+ * result description on the same row. The UPDATE is guarded by
+ * `status = 'pending'`, so a callback racing an admin click cannot refund or
+ * double-pay the same reservation.
  *
  * @returns {Promise<object|null>} the updated row, or null when it was not
- *          pending (double-click safe)
+ *          pending (double-click / duplicate callback safe)
  */
-async function settleWithdrawal(id, status) {
-  const rows = await query(`SELECT * FROM wallet_entries WHERE id = ? AND status = 'pending'`, [
-    Number(id),
+async function settleWithdrawal(id, status, meta = {}) {
+  // One transaction: lock the pending row, write the final status, then
+  // refund if it was not paid. A duplicate callback waits on the row lock and
+  // then sees `status != 'pending'`, so it can never refund twice or pay twice.
+  return mariaStore.withTransaction(async (conn) => {
+    const [rows] = await conn.query(
+      `SELECT * FROM wallet_entries WHERE id = ? AND status = 'pending' FOR UPDATE`,
+      [Number(id)],
+    );
+    const entry = rows[0];
+    if (!entry) return null;
+    const receipt = meta.receipt ? String(meta.receipt).slice(0, 32) : entry.receipt;
+    const resultCode =
+      meta.resultCode == null ? entry.result_code : String(meta.resultCode).slice(0, 16);
+    const resultDesc = meta.description
+      ? String(meta.description).slice(0, 160)
+      : entry.result_desc;
+    const conversation = meta.conversationId
+      ? String(meta.conversationId).slice(0, 80)
+      : entry.provider_conversation;
+    const memo = meta.memo ? String(meta.memo).slice(0, 160) : entry.memo;
+    await conn.query(
+      `UPDATE wallet_entries
+          SET status = ?, memo = ?, receipt = ?, result_code = ?, result_desc = ?, provider_conversation = ?
+        WHERE id = ? AND status = 'pending'`,
+      [status, memo, receipt, resultCode, resultDesc, conversation, Number(id)],
+    );
+    if (status !== 'approved') {
+      await conn.query(
+        'UPDATE wallets SET balance = balance + ?, lifetime_out = lifetime_out - ? WHERE account_id = ?',
+        [Math.abs(num(entry.amount)), Math.abs(num(entry.amount)), Number(entry.account_id)],
+      );
+    }
+    const [after] = await conn.query('SELECT * FROM wallet_entries WHERE id = ?', [Number(id)]);
+    return mapEntry(after[0]);
+  });
+}
+
+/** Find the reservation a B2C callback refers to. */
+async function getWithdrawalByProviderRef(ref) {
+  if (!ref) return null;
+  const rows = await query('SELECT * FROM wallet_entries WHERE provider_ref = ? LIMIT 1', [
+    String(ref).slice(0, 80),
   ]);
-  const entry = rows[0];
-  if (!entry) return null;
-  if (status === 'rejected') {
-    await query('UPDATE wallets SET balance = balance + ?, lifetime_out = lifetime_out - ? WHERE account_id = ?', [
-      Math.abs(num(entry.amount)),
-      Math.abs(num(entry.amount)),
-      Number(entry.account_id),
-    ]);
-  }
-  await query('UPDATE wallet_entries SET status = ? WHERE id = ?', [status, Number(id)]);
+  return mapEntry(rows[0]);
+}
+
+/**
+ * Claim a pending payout with its OriginatorConversationID before sending.
+ * The `provider_ref IS NULL` guard makes two racing admin clicks resolve to
+ * one sender; the loser re-reads the row and sees the winner's reference.
+ *
+ * @returns {Promise<boolean>} true when this call wrote the reference
+ */
+async function setWithdrawalProviderRef(id, ref) {
+  if (!ref) return false;
+  const res = await query(
+    `UPDATE wallet_entries SET provider_ref = ?
+      WHERE id = ? AND status = 'pending' AND provider_ref IS NULL`,
+    [String(ref).slice(0, 80), Number(id)],
+  );
+  return Number(res.affectedRows) > 0;
+}
+
+/** Release a claim after a definite B2C refusal, so a retry can send. */
+async function clearWithdrawalProviderRef(id) {
+  await query(
+    `UPDATE wallet_entries SET provider_ref = NULL WHERE id = ? AND status = 'pending'`,
+    [Number(id)],
+  );
+}
+
+/** Record Daraja's ConversationID once the B2C request has been accepted. */
+async function markWithdrawalSent(id, { conversationId = '', memo = null } = {}) {
+  await query(
+    `UPDATE wallet_entries
+        SET provider_conversation = ?, memo = COALESCE(?, memo)
+      WHERE id = ? AND status = 'pending'`,
+    [
+      conversationId ? String(conversationId).slice(0, 80) : null,
+      memo ? String(memo).slice(0, 160) : null,
+      Number(id),
+    ],
+  );
   return getWalletEntry(id);
 }
 
@@ -1697,6 +1789,10 @@ module.exports = {
   creditWallet,
   reserveWithdrawal,
   getWalletEntry,
+  getWithdrawalByProviderRef,
+  markWithdrawalSent,
+  setWithdrawalProviderRef,
+  clearWithdrawalProviderRef,
   listWalletEntries,
   settleWithdrawal,
   adjustWallet,

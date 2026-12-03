@@ -615,17 +615,66 @@ async function adjustWallet(admin, accountId, amount, memo) {
   }
 }
 
-/** Approve (money out) or reject (refunded) a pending creator payout. */
+/**
+ * Approve or reject a pending creator payout.
+ *
+ * Approving with B2C configured actually sends the money through Daraja and
+ * keeps the row `pending` until Safaricom's result callback records the
+ * receipt — a click can never mark a payout paid without moving money.
+ * When B2C is not configured yet, approval is the explicit manual fallback:
+ * it records that the owner sent the money from the M-PESA app.
+ *
+ * A row that already carries a providerRef was submitted to B2C earlier
+ * (instant withdraw, or a callback that never arrived). Approving it must
+ * never send a second time; after the owner verifies the M-PESA statement it
+ * simply marks the reservation paid.
+ */
 async function settlePayout(admin, id, patch = {}) {
   requireDb();
   const status = patch.status === 'approved' ? 'approved' : patch.status === 'rejected' ? 'rejected' : null;
   if (!status) throw new AuthError('status', 'Status must be approved or rejected.', 400);
+  const current = await socialStore.getWalletEntry(id);
+  if (!current || current.kind !== 'withdrawal') {
+    throw new AuthError('not-found', 'That payout does not exist.', 404);
+  }
+  if (current.status !== 'pending') {
+    throw new AuthError('not-found', 'That payout has already been processed.', 409);
+  }
+  // A submitted B2C payout may still be in flight. Refunding it before the
+  // result callback can pay the creator twice, so require a deliberate
+  // second confirmation from the owner after checking the M-PESA statement.
+  if (status === 'rejected' && current.providerRef && patch.force !== true) {
+    throw new AuthError(
+      'payout-sent',
+      'This payout was already submitted to M-PESA. Check the M-PESA statement first; if no money left, reject again with confirmation to refund.',
+      409,
+    );
+  }
+  if (status === 'approved' && current.providerRef) {
+    const entry = await socialStore.settleWithdrawal(id, 'approved', {
+      description: 'Marked paid by owner after checking M-PESA.',
+      memo: `Payout to ${current.phone || 'creator'} — marked paid after M-PESA check`,
+    });
+    if (!entry) {
+      throw new AuthError('not-found', 'That payout has already been processed.', 409);
+    }
+    audit(admin, 'payout.approved.reconcile', `#${id}`, {
+      amount: entry.amount,
+      providerRef: current.providerRef,
+    });
+    return { entry, instant: false, reconciled: true };
+  }
+  if (status === 'approved' && mpesa.payoutsConfigured()) {
+    const sent = await commerce.sendPayout(id);
+    audit(admin, 'payout.approved.send', `#${id}`, { amount: sent.amount, instant: true });
+    return { entry: sent, instant: true };
+  }
   const entry = await socialStore.settleWithdrawal(id, status);
   if (!entry) {
     throw new AuthError('not-found', 'That payout has already been processed.', 409);
   }
-  audit(admin, `payout.${status}`, `#${id}`, { amount: entry.amount });
-  return { entry };
+  audit(admin, `payout.${status}`, `#${id}`, { amount: entry.amount, instant: false });
+  return { entry, instant: false };
 }
 
 // ── Supervision: everything one account touches ─────────────────────────────

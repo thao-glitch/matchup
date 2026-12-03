@@ -190,6 +190,14 @@ export const CommentIcon = (p: P) => (
   </svg>
 );
 
+/** Monitor with an upward arrow — "share this screen". */
+export const ScreenShareIcon = (p: P) => (
+  <svg {...base} {...p}>
+    <rect x="3" y="4" width="18" height="13" rx="2.5" />
+    <path d="M8 21h8m-4-4v4M12 13V7m-2.5 2.5L12 7l2.5 2.5" />
+  </svg>
+);
+
 /** ISO-3166 alpha-2 → 🇰🇪 (regional indicator symbols). */
 export function flagFromCountry(code: string): string {
   const c = (code || '').trim().toUpperCase();

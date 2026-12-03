@@ -2,6 +2,12 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { AppSocket } from '../lib/signaling';
 import { Peer } from '../lib/peer';
 import { getIceConfig } from '../lib/iceServers';
+import {
+  MediaError,
+  acquireDisplayStream,
+  screenShareSupported,
+  stopStream,
+} from '../lib/media';
 import { countryName } from '../lib/countries';
 import {
   DUEL_PICKS,
@@ -34,6 +40,7 @@ import {
   MicIcon,
   MicOffIcon,
   PhoneOffIcon,
+  ScreenShareIcon,
   SpinnerIcon,
   flagFromCountry,
 } from './icons';
@@ -161,6 +168,11 @@ export default function VideoChat({
   const [camOn, setCamOn] = useState(() =>
     localStream.getVideoTracks().some((t) => t.enabled && t.readyState === 'live'),
   );
+  /** Display capture preview; null while the camera is the outgoing source. */
+  const [screenStream, setScreenStream] = useState<MediaStream | null>(null);
+  const [shareError, setShareError] = useState<string | null>(null);
+  const screenStreamRef = useRef<MediaStream | null>(null);
+  const sharing = screenStream !== null;
 
   // ── Playground state ─────────────────────────────────────────────────────
   const [chatOpen, setChatOpen] = useState(false);
@@ -347,7 +359,12 @@ export default function VideoChat({
 
       created = new Peer({
         initiator,
-        localStream,
+        localStream: screenStreamRef.current
+          ? new MediaStream([
+              ...screenStreamRef.current.getVideoTracks(),
+              ...localStream.getAudioTracks(),
+            ])
+          : localStream,
         iceServers,
         send: (payload) => socket.emit('signal:data', { ...payload, roomId }),
         onState: setCallState,
@@ -380,9 +397,9 @@ export default function VideoChat({
   useEffect(() => {
     const video = localVideoRef.current;
     if (!video) return;
-    video.srcObject = localStream;
+    video.srcObject = screenStream ?? localStream;
     void video.play().catch(() => undefined);
-  }, [localStream]);
+  }, [localStream, screenStream]);
 
   useEffect(() => {
     const video = remoteVideoRef.current;
@@ -465,6 +482,60 @@ export default function VideoChat({
     track.enabled = !track.enabled;
     setCamOn(track.enabled);
   }, [localStream]);
+
+  /** Stop display capture and hand the camera back to the peer. */
+  const stopScreenShare = useCallback(() => {
+    const display = screenStreamRef.current;
+    if (!display) return;
+    screenStreamRef.current = null;
+    peerRef.current?.replaceOutgoingStream(localStream);
+    stopStream(display);
+    setScreenStream(null);
+  }, [localStream]);
+
+  /** Share a tab, window or the whole screen while the microphone stays live. */
+  const shareScreen = useCallback(async () => {
+    if (!screenShareSupported()) {
+      setShareError('Screen sharing is not available in this browser.');
+      return;
+    }
+    setShareError(null);
+    try {
+      const display = await acquireDisplayStream();
+      if (screenStreamRef.current) {
+        stopStream(display);
+        return;
+      }
+      for (const track of display.getVideoTracks()) {
+        track.addEventListener('ended', stopScreenShare, { once: true });
+      }
+      const combined = new MediaStream([
+        ...display.getVideoTracks(),
+        ...localStream.getAudioTracks(),
+      ]);
+      screenStreamRef.current = display;
+      peerRef.current?.replaceOutgoingStream(combined);
+      setScreenStream(display);
+    } catch (err) {
+      setShareError(
+        err instanceof MediaError
+          ? err.message
+          : 'Screen sharing could not start. Try picking a different window or tab.',
+      );
+    }
+  }, [localStream, stopScreenShare]);
+
+  // A new call (or unmount) must never leave the capture running.
+  useEffect(
+    () => () => {
+      const display = screenStreamRef.current;
+      screenStreamRef.current = null;
+      if (display) stopStream(display);
+    },
+    [localStream],
+  );
+
+  const canShareScreen = screenShareSupported();
 
   const toggleChat = useCallback(() => {
     const next = !chatOpenRef.current;
@@ -568,7 +639,7 @@ export default function VideoChat({
     return () => document.removeEventListener('fullscreenchange', onFs);
   }, []);
 
-  // ── Keyboard navigation (Esc closes the top panel, then M/V/C/S/D/R/F/H) ──
+  // ── Keyboard navigation (Esc closes panels, then M/V/C/S/D/R/F/H/P) ───────
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
@@ -610,6 +681,10 @@ export default function VideoChat({
           break;
         case 'f':
           toggleFullscreen();
+          break;
+        case 'p':
+          if (sharing) stopScreenShare();
+          else void shareScreen();
           break;
         case 'h':
           setUiHidden(true);
@@ -694,6 +769,21 @@ export default function VideoChat({
         className="relative min-h-0 flex-1 bg-black/40"
         onClick={uiHidden ? () => setUiHidden(false) : undefined}
       >
+        {shareError && !uiHidden && (
+          <div
+            className="absolute inset-x-3 top-3 z-30 mx-auto flex w-fit max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-2 rounded-xl border border-warn/40 bg-black/80 px-3 py-2 text-xs text-warn backdrop-blur"
+            role="alert"
+          >
+            <span className="min-w-0 flex-1">{shareError}</span>
+            <button
+              type="button"
+              className="rounded-md border border-warn/30 px-2 py-0.5 text-[11px] font-semibold hover:bg-warn/15"
+              onClick={() => setShareError(null)}
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
         <video
           ref={remoteVideoRef}
           autoPlay
@@ -731,12 +821,20 @@ export default function VideoChat({
             autoPlay
             playsInline
             muted
-            className={`h-full w-full scale-x-[-1] object-cover ${camOn ? '' : 'hidden'}`}
+            className={`h-full w-full object-cover ${sharing ? '' : 'scale-x-[-1]'} ${
+              camOn || sharing ? '' : 'hidden'
+            }`}
           />
-          {!camOn && (
+          {!camOn && !sharing && (
             <div className="flex h-full w-full items-center justify-center bg-surface-3 text-2xl font-semibold text-muted">
               CAM
             </div>
+          )}
+          {sharing && (
+            <span className="absolute inset-x-1.5 bottom-1.5 flex items-center gap-1 rounded-md bg-accent/85 px-1.5 py-1 text-[10px] font-semibold text-white">
+              <ScreenShareIcon className="h-3 w-3" />
+              Sharing screen
+            </span>
           )}
           {!micOn && (
             <span className="absolute left-1.5 top-1.5 rounded-md bg-danger/85 p-1 text-white">
@@ -1042,6 +1140,26 @@ export default function VideoChat({
           </DockButton>
 
           <DockButton
+            label={
+              !canShareScreen
+                ? 'Screen sharing is not supported in this browser'
+                : sharing
+                  ? 'Stop sharing your screen (P)'
+                  : 'Share a tab, window or your whole screen (P)'
+            }
+            caption={sharing ? 'Stop share' : 'Share'}
+            active={sharing}
+            ariaPressed={sharing}
+            disabled={!canShareScreen}
+            onClick={() => {
+              if (sharing) stopScreenShare();
+              else void shareScreen();
+            }}
+          >
+            <ScreenShareIcon className="h-5 w-5" />
+          </DockButton>
+
+          <DockButton
             label={chatOpen ? 'Close chat' : 'Open chat (C)'}
             caption="Chat"
             active={chatOpen}
@@ -1133,6 +1251,7 @@ function DockButton({
   danger,
   ariaPressed,
   badge = 0,
+  disabled,
   children,
 }: {
   label: string;
@@ -1142,6 +1261,7 @@ function DockButton({
   danger?: boolean;
   ariaPressed?: boolean;
   badge?: number;
+  disabled?: boolean;
   children: ReactNode;
 }) {
   const circle = danger
@@ -1153,10 +1273,11 @@ function DockButton({
     <button
       type="button"
       onClick={onClick}
+      disabled={disabled}
       title={label}
       aria-label={label}
       aria-pressed={ariaPressed}
-      className="group flex w-14 flex-col items-center gap-1 focus-visible:outline-none"
+      className="group flex w-14 flex-col items-center gap-1 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-40"
     >
       <span
         className={`relative flex h-11 w-11 items-center justify-center rounded-full border transition-colors ${circle}`}

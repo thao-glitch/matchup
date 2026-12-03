@@ -37,8 +37,9 @@ const KIND_META: Record<WalletEntry['kind'], { label: string; className: string 
 const STATUS_META: Record<WalletEntry['status'], { label: string; className: string }> = {
   posted: { label: 'Posted', className: 'text-ok' },
   pending: { label: 'Pending', className: 'text-warn' },
-  approved: { label: 'Approved', className: 'text-ok' },
+  approved: { label: 'Paid', className: 'text-ok' },
   rejected: { label: 'Rejected', className: 'text-danger' },
+  failed: { label: 'Failed · refunded', className: 'text-danger' },
 };
 
 export default function WalletPage({ account, config, requireAuth }: PageProps) {
@@ -55,6 +56,8 @@ export default function WalletPage({ account, config, requireAuth }: PageProps) 
   const [withdrawing, setWithdrawing] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [requested, setRequested] = useState(false);
+  const [instant, setInstant] = useState(false);
+  const [unconfirmed, setUnconfirmed] = useState(false);
 
   // Signed out owns the screen outright — no request is worth a 401.
   useEffect(() => {
@@ -112,9 +115,11 @@ export default function WalletPage({ account, config, requireAuth }: PageProps) 
     setWithdrawing(true);
     setRequested(false);
     try {
-      await withdraw({ phone, amount: value });
+      const result = await withdraw({ phone, amount: value });
       if (!wallet) return;
       setAmount('');
+      setInstant(result.instant === true);
+      setUnconfirmed(result.pending === true);
       setRequested(true);
       setNonce((n) => n + 1); // the reservation is already on the statement
     } catch (err) {
@@ -226,8 +231,10 @@ export default function WalletPage({ account, config, requireAuth }: PageProps) 
       <section className="card p-5">
         <h2 className="text-base font-semibold text-ink">Withdraw to M-PESA</h2>
         <p className="mt-1 text-xs leading-relaxed text-muted">
-          Withdraw any time — a settled sale is available immediately, with no weekly window. The
-          owner sends it to this number from the dashboard, usually the same day.
+          Withdraw any time — a settled sale is available immediately, with no weekly window.{' '}
+          {config.commerce.payoutsReady
+            ? 'Payouts go straight to your M-PESA number as soon as you request them.'
+            : 'The owner sends it to this number from the dashboard, usually the same day.'}
         </p>
 
         {requested && (
@@ -235,7 +242,11 @@ export default function WalletPage({ account, config, requireAuth }: PageProps) 
             className="mt-4 flex items-start gap-2 rounded-xl border border-ok/30 bg-ok/10 px-3 py-2.5 text-xs leading-relaxed text-ok"
             role="status"
           >
-            Payout requested — the owner will send it to your M-PESA shortly.
+            {unconfirmed
+              ? 'Payout submitted — M-PESA has not confirmed it yet. It may still complete, so check your statement before trying again.'
+              : instant
+                ? 'Payout sent — check your phone for the M-PESA confirmation. It will show here with the receipt once Safaricom completes it.'
+                : 'Payout requested — the owner will send it to your M-PESA shortly.'}
           </p>
         )}
         {formError && (
@@ -335,6 +346,11 @@ export default function WalletPage({ account, config, requireAuth }: PageProps) 
                     </div>
                     {entry.memo && (
                       <p className="mt-1 truncate text-xs text-muted">{entry.memo}</p>
+                    )}
+                    {entry.receipt && (
+                      <p className="mt-0.5 text-[11px] font-mono text-ok">
+                        M-PESA receipt {entry.receipt}
+                      </p>
                     )}
                   </div>
                   <span

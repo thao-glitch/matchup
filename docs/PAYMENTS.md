@@ -62,9 +62,9 @@ number on Safaricom's side — either way the cash ends on your personal line.
 
 ## 2. Payouts — creators withdraw any time
 
-There is one payment method on the platform: the STK push above. There is no
-manual/Pochi fallback and nothing for you to approve before a buyer gets what
-they paid for — the Daraja callback settles the charge by itself.
+There is one collection method on the platform: the STK push above. There is
+no manual/Pochi fallback and nothing for you to approve before a buyer gets
+what they paid for — the Daraja callback settles the charge by itself.
 
 The creator's half works like this:
 
@@ -76,17 +76,56 @@ The creator's half works like this:
    there is no weekly window and no payout day. The amount is reserved the
    instant the request is made (`balance >= amount`), so the same shilling can
    never be requested twice.
-3. The request appears in **`/admin` → Earnings → Payout requests** with the
-   creator's M-PESA number and amount. Send the money from the platform's
-   till/balance to that number, then **approve** the request to mark it paid.
-   **Reject** puts the reservation back into their wallet, untouched.
-4. Everything is audited in `/admin` → Audit, and the creator sees each entry
+3. **With Daraja B2C configured**, the reservation is sent straight to the
+   creator's phone. The wallet entry stays `pending` until Safaricom's result
+   callback records the receipt, then flips to **Paid** automatically. A
+   definite rejection refunds the reservation immediately; an ambiguous
+   network/5xx error keeps it pending, because the payout may still complete.
+4. **Without B2C**, the request appears in **`/admin` → Earnings → Payout
+   requests** with the creator's M-PESA number and amount. Send the money from
+   the platform's till/balance to that number, then **approve** the request to
+   mark it paid. **Reject** puts the reservation back into their wallet.
+5. Everything is audited in `/admin` → Audit, and the creator sees each entry
    (sale, adjustment, payout) on the wallet statement.
 
-Because payouts are sent by you rather than by a B2C API, creators can withdraw
-any amount from KES 1 — but remember M-PESA charges per send, so waiting for a
-larger balance is usually cheaper for both sides. The platform's share never
-enters a creator's wallet: the split happens once, at settlement.
+The admin panel distinguishes the two cases. **Approve** on a normal request
+sends B2C when configured, otherwise it records a manual transfer. A row that
+already says **Sent to M-PESA** was submitted earlier; approving it only
+reconciles the statement and never sends a second transfer. Rejecting such a
+row asks for a second confirmation after checking the M-PESA statement,
+because refunding a payout that later completes would pay the creator twice.
+
+Creators can withdraw any amount from KES 1. M-PESA charges per send, so
+waiting for a larger balance is usually cheaper for both sides. The platform's
+share never enters a creator's wallet: the split happens once, at settlement.
+
+### Turning on instant payouts (B2C)
+
+B2C is a **separate Daraja product** from STK push. STK only collects money;
+B2C sends it back to a phone. Ask Safaricom to enable **B2C** on the
+organisation shortcode, then create an API operator with the **ORG B2C API
+Initiator** role. In **`/admin` → Settings → M-PESA → Instant creator
+payouts**, fill:
+
+| Field | What it is |
+| --- | --- |
+| **Send payouts automatically** | The owner switch. Off queues every withdrawal for a manual transfer even when the credentials are present |
+| **B2C shortcode** | The organisation shortcode B2C was approved on. Leave empty to reuse the STK shortcode |
+| **Initiator name** | The API operator username with the ORG B2C API Initiator role |
+| **Security credential** | The initiator password encrypted with Safaricom's **production** public certificate and base64-encoded. This is *not* the STK passkey. Masked on read like the other secrets |
+| **Payout remarks** | What appears on the creator's M-PESA statement |
+| **Payout result URL** | Leave empty to use `https://<host>/api/payouts/notify` |
+| **Payout timeout URL** | Leave empty to use `https://<host>/api/payouts/timeout`. Queue timeouts are logged without refunding, because a late result may still pay out |
+
+The app derives both payout URLs from the STK callback origin when the fields
+are empty, so a production deployment with a working callback URL needs no
+extra URLs. The endpoints are public and idempotent: duplicate callbacks, a
+timeout followed by a result, and an admin click racing the callback all settle
+the same reservation exactly once.
+
+> Until Safaricom enables B2C and these fields are saved, `payoutsReady` is
+> false and every withdrawal queues for the manual fallback. That is expected,
+> not an error.
 
 ## 3. How the app is wired
 
@@ -161,6 +200,11 @@ country and preferences — Google supplies identity, not the matching profile.
 | **Passkey** | the Lipa na M-PESA Online passkey | Signs the request. This is *not* your account password |
 | **Base URL** | `https://api.safaricom.co.ke` | `https://sandbox.safaricom.co.ke` while testing |
 | **Callback URL** | `https://<your-host>/api/payments/notify` | Must be public **https** — Safaricom refuses plain http, cannot reach localhost, and silently rejects any URL containing `mpesa`, `safaricom`, `query`, `sql` or `exec` |
+| **Instant creator payouts** | on/off | Sends withdrawals through B2C as soon as they are requested. Needs the B2C fields below |
+| **B2C shortcode** | the B2C organisation shortcode | PartyA for the payout. Empty reuses the STK shortcode |
+| **Initiator name** | API operator with ORG B2C API Initiator | Authenticates the B2C request |
+| **Security credential** | encrypted initiator password, base64 | B2C's credential — **not** the STK passkey. Masked on read |
+| **Payout result / timeout URL** | empty → derived from the callback origin | Safaricom's result and queue-timeout notifications |
 
 **Callback URL is the field people get wrong.** Safaricom has to be able to
 reach it from the public internet, and it refuses any URL containing `mpesa`,

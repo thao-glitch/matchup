@@ -131,7 +131,10 @@ bookings(id, seller_account_id, seller_username, buyer_account_id, buyer_usernam
   Follow / Subscribe without an extra creator fetch.
 * No account FK on `charges` (money outlives users), same rule as `payments`.
 * `wallet_entries.kind`: `sale` | `adjustment` | `withdrawal`;
-  `status`: `posted` | `pending` | `approved` | `rejected`.
+  `status`: `posted` | `pending` | `approved` | `rejected` | `failed`
+  (`failed` refunds the reservation). Payout rows also carry `phone`,
+  `provider_ref`, `provider_conversation`, `receipt`, `result_code` and
+  `result_desc` for B2C reconciliation.
 * Media bytes live in a **private Vercel Blob store** when
   `BLOB_READ_WRITE_TOKEN` is configured (production); otherwise they fall back
   to `media_blobs` in MariaDB (local dev / no object storage). The browser
@@ -248,12 +251,22 @@ Charges expire after 5 minutes (STK push lifetime).
 | Method | Path | Body | → |
 | --- | --- | --- | --- |
 | GET | `/api/wallet` | | `{ wallet, entries: WalletEntry[] }` |
-| POST | `/api/wallet/withdraw` | `{ phone, amount }` | 201 `{ entry }` — reserves the balance, admin approves in `/admin` → Earnings |
+| POST | `/api/wallet/withdraw` | `{ phone, amount }` | 201 `{ entry, instant }` — reserves the balance and sends B2C immediately when configured; otherwise queues for `/admin` → Earnings. `pending: true` means the B2C submission was not confirmed and may still complete |
 
 ```ts
 interface Wallet { accountId: number; username: string; balance: number; lifetimeIn: number; lifetimeOut: number; updatedAt: string; }
-interface WalletEntry { id: number; amount: number; kind: 'sale'|'adjustment'|'withdrawal'; status: 'posted'|'pending'|'approved'|'rejected'; memo: string | null; createdAt: string; }
+interface WalletEntry {
+  id: number; amount: number; kind: 'sale'|'adjustment'|'withdrawal';
+  status: 'posted'|'pending'|'approved'|'rejected'|'failed';
+  memo: string | null; phone?: string | null; receipt?: string | null;
+  resultCode?: string | null; resultDesc?: string | null; createdAt: string;
+}
 ```
+
+`approved` means the money reached the phone; `failed` refunds the reservation.
+B2C result callbacks arrive at `POST /api/payouts/notify` and queue timeouts at
+`POST /api/payouts/timeout` (both public, idempotent, keyed by
+`OriginatorConversationID`).
 
 ### Rooms (group calls + conferences)
 | Method | Path | → |

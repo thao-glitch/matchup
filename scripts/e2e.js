@@ -506,6 +506,8 @@ async function main() {
     await pageC.waitForSelector('#username', { timeout: 10000 });
     await pageC.type('#username', accName);
     await pageC.type('#password', 'e2e-password-123');
+    await pageC.select('#age', '25');
+    await pageC.select('#gender', 'female');
 
     await clickButton(pageC, 'Create account');
     const signedIn = await waitForText(pageC, 'Signed in as', 20000);

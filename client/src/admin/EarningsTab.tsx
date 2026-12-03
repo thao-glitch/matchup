@@ -482,6 +482,7 @@ function PayoutRequests({ onMutated }: { onMutated: () => void }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
 
   useEffect(() => {
@@ -513,14 +514,27 @@ function PayoutRequests({ onMutated }: { onMutated: () => void }) {
     };
   }, [reload]);
 
-  async function decide(entry: WalletEntryRow, status: 'approved' | 'rejected') {
+  async function decide(entry: WalletEntryRow, status: 'approved' | 'rejected', force = false) {
     setBusyId(entry.id);
     setError(null);
+    setNotice(null);
     try {
-      await request(`/wallet-entries/${entry.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ status }),
-      });
+      const result = await request<{ entry: WalletEntryRow; instant?: boolean; reconciled?: boolean }>(
+        `/wallet-entries/${entry.id}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ status, ...(force ? { force: true } : {}) }),
+        },
+      );
+      setNotice(
+        status === 'rejected'
+          ? `Payout #${entry.id} rejected — ${formatKes(entry.amount)} returned to @${entry.username}'s wallet.`
+          : result.instant
+            ? `Payout #${entry.id} sent to M-PESA. It stays pending until Safaricom confirms, then records the receipt automatically.`
+            : result.reconciled
+              ? `Payout #${entry.id} marked paid — it had already been submitted to M-PESA, so no second transfer was sent.`
+              : `Payout #${entry.id} marked paid. Send ${formatKes(entry.amount)} to ${entry.phone || 'the creator'} from your M-PESA app if you have not already.`,
+      );
       setReload((n) => n + 1);
       onMutated();
     } catch (err) {
@@ -532,14 +546,27 @@ function PayoutRequests({ onMutated }: { onMutated: () => void }) {
 
   function act(entry: WalletEntryRow, status: 'approved' | 'rejected') {
     const verb = status === 'approved' ? 'Approve' : 'Reject';
+    const alreadySent = Boolean(entry.providerRef);
     const effect =
       status === 'approved'
-        ? `marks the ${formatKes(entry.amount)} withdrawal as paid out`
-        : 'cancels the request and returns the reserved amount to the creator’s wallet';
+        ? alreadySent
+          ? 'marks this already-submitted payout paid — check the M-PESA statement first; no second transfer is sent'
+          : 'sends the payout to M-PESA immediately when B2C is configured; otherwise marks it paid for a manual transfer'
+        : alreadySent
+          ? 'refunds the reservation — only do this after checking your M-PESA statement that no money left, or the creator is paid twice'
+          : 'cancels the request and returns the reserved amount to the creator’s wallet';
     const confirmed = window.confirm(
-      `${verb} payout #${entry.id} — ${formatKes(entry.amount)} for @${entry.username}?\n\nThis ${effect}.`,
+      `${verb} payout #${entry.id} — ${formatKes(entry.amount)} for @${entry.username} to ${entry.phone || 'their M-PESA number'}?\n\nThis ${effect}.`,
     );
     if (!confirmed) return;
+    if (status === 'rejected' && alreadySent) {
+      const second = window.confirm(
+        `Second check for payout #${entry.id}.\n\nOpen your M-PESA statement and confirm no money left for ${entry.phone || 'this number'}. Rejecting now refunds the creator's wallet; if the B2C transfer later completes, the creator is paid twice.\n\nOnly continue if you are sure the payout failed.`,
+      );
+      if (!second) return;
+      void decide(entry, status, true);
+      return;
+    }
     void decide(entry, status);
   }
 
@@ -547,8 +574,14 @@ function PayoutRequests({ onMutated }: { onMutated: () => void }) {
   const total = data?.total ?? 0;
 
   return (
-    <Panel title="Payout requests" hint="Creators can request a withdrawal any time. Send the money to their M-PESA from the platform till after the deliver lands, then approve here to mark it paid; reject to refund the reservation.">
+    <Panel title="Payout requests" hint="Creators withdraw any time. With Daraja B2C configured, Approve sends the money straight to their M-PESA and the receipt is recorded automatically; without B2C, send it from the M-PESA app first, then approve to mark it paid. Reject refunds the reservation.">
       <ErrorBanner message={error} onDismiss={() => setError(null)} />
+
+      {notice && (
+        <p className="mb-3 rounded-xl border border-ok/30 bg-ok/10 px-3 py-2 text-xs leading-relaxed text-ok" role="status">
+          {notice}
+        </p>
+      )}
 
       {loading ? (
         <Loading what="payout requests" />
@@ -562,7 +595,7 @@ function PayoutRequests({ onMutated }: { onMutated: () => void }) {
                 <tr>
                   <th className={TH}>Creator</th>
                   <th className={TH}>Amount</th>
-                  <th className={TH}>Memo</th>
+                  <th className={TH}>M-PESA number</th>
                   <th className={TH}>Requested</th>
                   <th className={`${TH} text-right`}>Actions</th>
                 </tr>
@@ -577,9 +610,21 @@ function PayoutRequests({ onMutated }: { onMutated: () => void }) {
                     <td className={`${TD} whitespace-nowrap tabular-nums font-semibold text-ink`}>
                       {formatKes(entry.amount)}
                     </td>
-                    {/* The creator's withdrawal memo carries the destination
-                        phone number — the only place it is visible to the owner. */}
-                    <td className={`${TD} text-xs text-muted`}>{entry.memo ?? '—'}</td>
+                    {/* The destination number is what the owner pays; the memo
+                        below it carries the request context. */}
+                    <td className={`${TD} whitespace-nowrap font-mono text-xs text-ink`}>
+                      {entry.phone || '—'}
+                      {entry.providerRef && (
+                        <span className="mt-1 block font-sans">
+                          <Pill tone="accent">Sent to M-PESA</Pill>
+                        </span>
+                      )}
+                      {entry.memo && (
+                        <span className="mt-0.5 block max-w-[16rem] truncate font-sans text-[11px] text-muted">
+                          {entry.memo}
+                        </span>
+                      )}
+                    </td>
                     <td className={`${TD} whitespace-nowrap text-muted`} title={formatDateTime(entry.createdAt)}>
                       {timeAgo(entry.createdAt)}
                     </td>

@@ -890,6 +890,48 @@ app.post('/api/mpesa/callback', mpesaBody, handleMpesaCallback);
 // handler, no banned word.
 app.post('/api/payments/notify', mpesaBody, handleMpesaCallback);
 
+/**
+ * Daraja B2C result notification — the moment a creator payout completes.
+ *
+ * Public like the STK callback and keyed by OriginatorConversationID: the
+ * refund/settle UPDATE is guarded by `status = 'pending'`, so duplicate
+ * callbacks, a timeout followed by a result, or an admin click racing the
+ * callback all settle the same reservation exactly once.
+ */
+async function handlePayoutCallback(req, res) {
+  try {
+    const result = await commerce.payoutResult(req.body);
+    if (!result.handled) {
+      console.warn('[payout] callback for unknown payout');
+    } else {
+      console.info(
+        `[payout] #${result.entry?.id} ${result.entry?.status} ` +
+          `KES ${Math.abs(Number(result.entry?.amount) || 0)} ${result.entry?.receipt || ''}`,
+      );
+    }
+    return res.status(200).json(mpesa.ACK);
+  } catch (err) {
+    console.error('[payout] callback failed:', err.message);
+    // 200 anyway: Daraja retries on non-2xx and the settlement is idempotent.
+    return res.status(200).json(mpesa.ACK);
+  }
+}
+
+app.post('/api/payouts/notify', mpesaBody, handlePayoutCallback);
+
+/**
+ * B2C queue timeout. A timeout is not a failure — Safaricom may still deliver
+ * the final result, so the reservation stays pending rather than being
+ * refunded (which could pay the creator twice if the result later succeeds).
+ */
+app.post('/api/payouts/timeout', mpesaBody, (req, res) => {
+  const result = typeof mpesa.parsePayoutResult === 'function' ? mpesa.parsePayoutResult(req.body) : null;
+  console.warn(
+    `[payout] queue timeout${result ? ` for ${result.originatorId}: ${result.description}` : ''}`,
+  );
+  res.status(200).json(mpesa.ACK);
+});
+
 // ── Wallet + rooms (public read) ─────────────────────────────────────────────
 
 /** GET /api/wallet (Bearer) → { wallet, entries } — the creator's money. */

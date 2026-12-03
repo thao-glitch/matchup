@@ -101,9 +101,13 @@ export interface WalletEntry {
   accountId: number;
   amount: number;
   kind: 'sale' | 'adjustment' | 'withdrawal';
-  status: 'posted' | 'pending' | 'approved' | 'rejected';
+  status: 'posted' | 'pending' | 'approved' | 'rejected' | 'failed';
   chargeId: number | null;
   memo: string | null;
+  phone?: string | null;
+  receipt?: string | null;
+  resultCode?: string | null;
+  resultDesc?: string | null;
   username?: string;
   createdAt: string;
 }
@@ -162,6 +166,8 @@ export interface CommerceConfig {
    * whether a Pay button can promise a prompt at all.
    */
   mpesaReady: boolean;
+  /** True when withdrawals are paid out instantly through Daraja B2C. */
+  payoutsReady: boolean;
 }
 
 /** Payment inputs shared by the pay sheet for posts, rooms and subscriptions. */

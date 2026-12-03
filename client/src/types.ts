@@ -127,8 +127,14 @@ export interface MediaChunk {
   mime: string;
   /** Monotonic sequence number, useful when debugging dropped slices. */
   seq: number;
-  /** Base64-encoded MediaRecorder blob. */
+  /** Base64-encoded MediaRecorder blob. Empty on a `reset` marker. */
   data: string;
+  /**
+   * Sent when the sender swaps its outgoing video (camera ↔ screen). The
+   * receiver throws away its MediaSource and starts a fresh one, because the
+   * new recorder restarts timestamps at zero.
+   */
+  reset?: boolean;
 }
 
 /** Signaling and media both travel through the server; no STUN/TURN. */

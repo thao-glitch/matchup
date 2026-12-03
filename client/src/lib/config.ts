@@ -83,6 +83,7 @@ export const DEFAULT_CONFIG: PublicConfig = {
     maxPrice: 15000,
     currency: 'KES',
     mpesaReady: false,
+    payoutsReady: false,
   },
   media: { backend: 'database', objectStorage: false, private: false, directUpload: false },
 };

@@ -319,9 +319,15 @@ export interface WalletEntryRow {
   accountId: number;
   amount: number;
   kind: 'sale' | 'adjustment' | 'withdrawal';
-  status: 'posted' | 'pending' | 'approved' | 'rejected';
+  status: 'posted' | 'pending' | 'approved' | 'rejected' | 'failed';
   chargeId: number | null;
   memo: string | null;
+  phone?: string | null;
+  providerRef?: string | null;
+  providerConversation?: string | null;
+  receipt?: string | null;
+  resultCode?: string | null;
+  resultDesc?: string | null;
   username: string;
   createdAt: string;
 }
@@ -377,6 +383,19 @@ export interface MpesaSettings {
   baseUrl: string;
   callbackUrl: string;
   description: string;
+  /** Owner switch for instant creator payouts through Daraja B2C. */
+  payoutsEnabled: boolean;
+  /** B2C shortcode (the organisation shortcode B2C was approved on). Empty
+   *  falls back to the STK shortcode. */
+  payoutShortcode: string;
+  /** API operator with the ORG B2C API Initiator role. */
+  initiatorName: string;
+  /** Initiator password encrypted with Safaricom's public certificate,
+   *  base64-encoded. Masked on read like the other secrets. */
+  securityCredential: string;
+  payoutResultUrl: string;
+  payoutTimeoutUrl: string;
+  payoutRemarks: string;
 }
 
 /**

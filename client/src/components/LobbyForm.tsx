@@ -82,13 +82,15 @@ export default function LobbyForm({
   const initial = account?.profile ?? draft ?? null;
 
   const [username, setUsername] = useState(initial?.username ?? '');
-  const [age, setAge] = useState<number>(initial?.age ?? 25);
-  const [gender, setGender] = useState<Gender>(initial?.gender ?? 'female');
+  const [age, setAge] = useState<number>(initial?.age ?? 0);
+  const [gender, setGender] = useState<Gender | ''>(initial?.gender ?? '');
   const [country, setCountry] = useState(() => initial?.country ?? guessCountry());
   const [prefs, setPrefs] = useState<Preference[]>(initial?.preferredGenders ?? ['any']);
   const [ageMin, setAgeMin] = useState(initial?.ageMin ?? 18);
   const [ageMax, setAgeMax] = useState(initial?.ageMax ?? 60);
   const [fieldError, setFieldError] = useState<string | null>(null);
+  /** A new Google account whose placeholder profile still has to be filled. */
+  const [googleUser, setGoogleUser] = useState<AccountUser | null>(null);
 
   // Account panel state.
   const [password, setPassword] = useState('');
@@ -124,7 +126,7 @@ export default function LobbyForm({
     return {
       username: username.trim(),
       age,
-      gender,
+      gender: gender as Gender,
       country,
       preferredGenders: prefs.length ? prefs : ['any'],
       ageMin,
@@ -164,6 +166,7 @@ export default function LobbyForm({
     if (name.length < 2) return 'Pick a username with at least 2 characters.';
     if (name.length > 24) return 'Username must be 24 characters or fewer.';
     if (!Number.isFinite(age) || age < 18 || age > 99) return 'You must be 18 or older.';
+    if (!gender) return 'Select your gender.';
     if (ageMin > ageMax) return 'Minimum age must be lower than maximum age.';
     if (age < ageMin || age > ageMax) {
       return 'Your preferred age range has to include your own age.';
@@ -219,30 +222,24 @@ export default function LobbyForm({
   }
 
   /**
-   * Google signed up a brand-new account: the lobby form already holds the
-   * profile fields, so save them right away rather than making the user type
-   * everything twice. The derived Google username is the fallback.
+   * Google signed up a brand-new account. It is signed in already, but its
+   * profile is the server's placeholder (`age 25`, `other`, country `ZZ`).
+   * Show the form as a finish-profile step: no defaults are saved until the
+   * user picks their real age, gender and country and presses save.
    */
   function completeGoogle(user: AccountUser) {
-    const name = username.trim().length >= 2 ? username.trim() : user.username;
-    const problem = validate(name);
-    if (problem) {
-      setAuthError(problem);
-      return;
-    }
-    setAuthBusy(true);
+    setGoogleUser(user);
+    setUsername(user.username);
+    setAge(0); // forces the "Select age" option and fails validation until chosen
+    setGender(''); // same for gender
+    setCountry(user.profile.country === 'ZZ' ? '' : user.profile.country);
+    setPrefs(user.profile.preferredGenders?.length ? user.profile.preferredGenders : ['any']);
+    setAgeMin(user.profile.ageMin ?? 18);
+    setAgeMax(user.profile.ageMax ?? 60);
+    setPassword('');
     setAuthError(null);
-    void saveAccountProfile({ ...currentProfile(), username: name })
-      .then((fresh) => {
-        setUsername(fresh.username);
-        setPassword('');
-        onAccountChange(fresh);
-        setFlash(`Account created — hi ${fresh.username}, your profile is saved.`);
-      })
-      .catch((err) =>
-        setAuthError(err instanceof AuthError ? err.message : 'Could not save your profile — try again.'),
-      )
-      .finally(() => setAuthBusy(false));
+    setFieldError(null);
+    setFlash(null);
   }
 
   function handleGoogleSignIn(user: AccountUser) {
@@ -279,12 +276,33 @@ export default function LobbyForm({
     setFieldError(problem);
     if (problem || busy) return;
 
+    // A Google sign-up must save the real profile before it can start.
+    if (googleUser) {
+      setAuthBusy(true);
+      setAuthError(null);
+      void saveAccountProfile(currentProfile())
+        .then((fresh) => {
+          setPassword('');
+          setGoogleUser(null);
+          setUsername(fresh.username);
+          onAccountChange(fresh);
+          setFlash(`Profile saved — hi ${fresh.username}.`);
+        })
+        .catch((err) =>
+          setAuthError(
+            err instanceof AuthError ? err.message : 'Could not save your profile — try again.',
+          ),
+        )
+        .finally(() => setAuthBusy(false));
+      return;
+    }
+
     setAuthError(null);
     onStart(currentProfile());
   }
 
   return (
-    <div className="relative z-10 mx-auto flex min-h-full w-full max-w-3xl flex-col justify-center px-4 py-10">
+    <div className="relative z-10 mx-auto flex min-h-full w-full max-w-3xl flex-col justify-center px-4 pb-10 pt-16 sm:py-10">
       <header className="mb-7 text-center">
         <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium text-muted">
           <GlobeIcon className="h-4 w-4" />
@@ -310,6 +328,18 @@ export default function LobbyForm({
               <p className="font-semibold">{error.title}</p>
               <p className="mt-0.5 text-danger/85">{error.message}</p>
             </div>
+          </div>
+        )}
+
+        {googleUser && (
+          <div className="mb-5 rounded-xl border border-accent/40 bg-accent/10 px-4 py-3 text-sm leading-relaxed text-ink">
+            <p className="font-semibold">Finish your profile</p>
+            <p className="mt-1 text-xs text-muted">
+              Signed in with Google as <span className="font-semibold text-ink">{googleUser.username}</span>.
+              Choose your real age, gender and country below — nothing is saved until you press{' '}
+              <span className="font-semibold text-ink">Save profile</span>. You can change it all
+              again in Settings.
+            </p>
           </div>
         )}
 
@@ -340,6 +370,9 @@ export default function LobbyForm({
               value={age}
               onChange={(e) => setAge(Number(e.target.value))}
             >
+              <option value={0} disabled>
+                Select your age…
+              </option>
               {AGES.map((n) => (
                 <option key={n} value={n}>
                   {n}
@@ -358,6 +391,9 @@ export default function LobbyForm({
               value={gender}
               onChange={(e) => setGender(e.target.value as Gender)}
             >
+              <option value="" disabled>
+                Select your gender…
+              </option>
               {GENDERS.map((g) => (
                 <option key={g} value={g}>
                   {GENDER_LABEL[g]}
@@ -458,12 +494,14 @@ export default function LobbyForm({
         <button
           type="submit"
           className="btn btn-primary mt-6 w-full py-3 text-base"
-          disabled={busy}
+          disabled={busy || authBusy}
         >
-          {busy ? (
+          {busy || (googleUser && authBusy) ? (
             <>
-              <SpinnerIcon className="h-4 w-4" /> Starting camera…
+              <SpinnerIcon className="h-4 w-4" /> {googleUser ? 'Saving profile…' : 'Starting camera…'}
             </>
+          ) : googleUser ? (
+            'Save profile'
           ) : (
             'Start matching'
           )}
@@ -507,6 +545,14 @@ export default function LobbyForm({
                 'Profile saved'
               )}
             </button>
+          </div>
+        ) : googleUser ? (
+          <div className="mt-6 rounded-xl border border-accent/30 bg-accent/5 px-4 py-3 text-left">
+            <p className="text-xs font-semibold text-ink">Google identity connected</p>
+            <p className="mt-1 text-xs leading-relaxed text-muted">
+              Complete the details above and save — your Google account stays linked, and you can
+              edit every field later from Settings.
+            </p>
           </div>
         ) : config.features.signup ? (
           <div className="mt-6 rounded-xl border border-white/10 bg-surface-3/60 p-4 text-left">

@@ -182,6 +182,18 @@ class WebRtcPeer {
     }
   }
 
+  /** Swap camera video for a display track without renegotiating the call. */
+  replaceOutgoingStream(next: MediaStream): void {
+    if (this.destroyed) return;
+    const video = next.getVideoTracks()[0] ?? null;
+    const audio = next.getAudioTracks()[0] ?? null;
+    for (const sender of this.pc.getSenders()) {
+      const kind = sender.track?.kind;
+      if (kind === 'video') void sender.replaceTrack(video).catch(() => undefined);
+      if (kind === 'audio') void sender.replaceTrack(audio).catch(() => undefined);
+    }
+  }
+
   async getStats(): Promise<NetworkStats | null> {
     if (this.destroyed) return null;
     try {
@@ -428,23 +440,27 @@ function base64ToBytes(data: string): Uint8Array | null {
  */
 class RelayPeer {
   private readonly video: HTMLVideoElement;
-  private readonly mediaSource: MediaSource;
-  private readonly objectUrl: string;
+  private mediaSource!: MediaSource;
+  private objectUrl = '';
   private readonly remoteStream = new MediaStream();
 
   private sourceBuffer: SourceBuffer | null = null;
   private remoteMime = '';
   private queue: ArrayBuffer[] = [];
   private recorder: MediaRecorder | null = null;
+  /** The stream currently being recorded — camera at first, display later. */
+  private outgoing: MediaStream;
   private mime = '';
   private seq = 0;
   private state: CallState = 'connecting';
   private destroyed = false;
   private connected = false;
   private streamAnnounced = false;
+  private needAnnounce = false;
   private connectTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly opts: PeerOptions) {
+    this.outgoing = opts.localStream;
     this.video = document.createElement('video');
     this.video.muted = true;
     this.video.autoplay = true;
@@ -454,20 +470,33 @@ class RelayPeer {
       'position:fixed;left:-9999px;width:1px;height:1px;opacity:0;pointer-events:none;';
     document.body.appendChild(this.video);
 
-    this.mediaSource = new MediaSource();
-    this.objectUrl = URL.createObjectURL(this.mediaSource);
-    this.video.src = this.objectUrl;
-    this.mediaSource.addEventListener('sourceopen', this.onSourceOpen);
+    this.attachMediaSource();
 
     this.startRecorder();
     this.setState('connecting');
     this.armConnectTimer();
   }
 
+  /** Point the hidden receiver video at a fresh MediaSource. */
+  private attachMediaSource(): void {
+    this.mediaSource = new MediaSource();
+    this.objectUrl = URL.createObjectURL(this.mediaSource);
+    this.video.src = this.objectUrl;
+    this.mediaSource.addEventListener('sourceopen', this.onSourceOpen);
+  }
+
   async handleSignal(msg: OutgoingSignal): Promise<void> {
     if (this.destroyed || msg.kind !== 'media') return;
     const chunk = msg.payload as MediaChunk;
-    if (!chunk || typeof chunk.mime !== 'string' || typeof chunk.data !== 'string') return;
+    if (!chunk || typeof chunk.mime !== 'string') return;
+
+    // The sender swapped camera ↔ screen. Its new recorder restarts at
+    // timestamp zero, so the old SourceBuffer has to go before decoding.
+    if (chunk.reset === true) {
+      this.resetReceiver(chunk.mime);
+      return;
+    }
+    if (typeof chunk.data !== 'string') return;
 
     const bytes = base64ToBytes(chunk.data);
     if (!bytes) return;
@@ -486,8 +515,73 @@ class RelayPeer {
       this.connected = true;
       this.clearConnectTimer();
       this.setState('connected');
+    }
+    if (this.needAnnounce) {
+      this.needAnnounce = false;
+      this.streamAnnounced = false;
+      this.announceStream();
+    } else if (!this.streamAnnounced) {
       this.announceStream();
     }
+  }
+
+  /** Replace the outgoing camera stream with a display stream (or back). */
+  replaceOutgoingStream(next: MediaStream): void {
+    if (this.destroyed || next === this.outgoing) return;
+    this.outgoing = next;
+    this.restartRecorder();
+  }
+
+  private restartRecorder(): void {
+    const old = this.recorder;
+    if (old) {
+      old.ondataavailable = null;
+      old.onerror = null;
+      try {
+        if (old.state !== 'inactive') old.stop();
+      } catch {
+        /* already stopped */
+      }
+    }
+    this.recorder = null;
+    this.seq += 1;
+    // The marker travels before the new recorder's first slice: the receiver
+    // rebuilds its MediaSource and then plays the new stream from zero.
+    this.opts.send({
+      kind: 'media',
+      payload: { mime: this.mime || pickRecorderMime(), seq: this.seq, data: '', reset: true },
+    });
+    this.startRecorder();
+  }
+
+  private resetReceiver(mime: string): void {
+    this.queue = [];
+    this.remoteMime = mime;
+    this.needAnnounce = true;
+    this.connected = true;
+    this.clearConnectTimer();
+    this.setState('connected');
+
+    if (this.sourceBuffer) {
+      this.sourceBuffer.removeEventListener('updateend', this.onUpdateEnd);
+      this.sourceBuffer = null;
+    }
+    const oldUrl = this.objectUrl;
+    try {
+      this.mediaSource.removeEventListener('sourceopen', this.onSourceOpen);
+      if (this.mediaSource.readyState === 'open') this.mediaSource.endOfStream();
+    } catch {
+      /* already closed */
+    }
+    this.attachMediaSource();
+    if (oldUrl) {
+      try {
+        URL.revokeObjectURL(oldUrl);
+      } catch {
+        /* already revoked */
+      }
+    }
+    void this.video.play().catch(() => undefined);
   }
 
   restartIce(): void {
@@ -548,7 +642,7 @@ class RelayPeer {
     }
 
     try {
-      const recorder = new MediaRecorder(this.opts.localStream, {
+      const recorder = new MediaRecorder(this.outgoing, {
         mimeType: this.mime,
         videoBitsPerSecond: 350_000,
         audioBitsPerSecond: 48_000,
@@ -689,6 +783,7 @@ class RelayPeer {
 interface PeerImpl {
   handleSignal(msg: OutgoingSignal): Promise<void>;
   restartIce(): void;
+  replaceOutgoingStream(stream: MediaStream): void;
   getStats(): Promise<NetworkStats | null>;
   destroy(): void;
 }
@@ -714,6 +809,11 @@ export class Peer {
 
   restartIce(): void {
     this.impl.restartIce();
+  }
+
+  /** Swap the outgoing video source (camera ↔ screen share). */
+  replaceOutgoingStream(stream: MediaStream): void {
+    this.impl.replaceOutgoingStream(stream);
   }
 
   getStats(): Promise<NetworkStats | null> {

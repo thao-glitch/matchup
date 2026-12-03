@@ -22,7 +22,13 @@ import type { AppError, CallState, SignalMessage } from '../types';
 import type { RoomAccess, RoomPeer } from '../types/social';
 import { getToken } from '../lib/auth';
 import { getIceConfig } from '../lib/iceServers';
-import { MediaError, acquireLocalMedia, stopStream } from '../lib/media';
+import {
+  MediaError,
+  acquireDisplayStream,
+  acquireLocalMedia,
+  screenShareSupported,
+  stopStream,
+} from '../lib/media';
 import { Peer } from '../lib/peer';
 import { enterRoom } from '../lib/rooms';
 import { navigate } from '../lib/router';
@@ -39,6 +45,7 @@ import {
   MicIcon,
   MicOffIcon,
   PhoneOffIcon,
+  ScreenShareIcon,
   SpinnerIcon,
   UsersIcon,
 } from '../components/icons';
@@ -127,6 +134,10 @@ export default function RoomPage({
   const [signalingUp, setSignalingUp] = useState(true);
   const [micOn, setMicOn] = useState(true);
   const [camOn, setCamOn] = useState(true);
+  /** Display-capture stream while sharing; null when the camera is the source. */
+  const [screenStream, setScreenStream] = useState<MediaStream | null>(null);
+  const [screenError, setScreenError] = useState<string | null>(null);
+  const [sharing, setSharing] = useState(false);
   const [confirmEnd, setConfirmEnd] = useState(false);
   const [payOpen, setPayOpen] = useState(false);
   /** Bumped by "try again" and by a successful payment: restarts the call. */
@@ -135,6 +146,9 @@ export default function RoomPage({
   const peersRef = useRef<Map<number, Peer>>(new Map());
   const socketRef = useRef<AppSocket | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  /** Raw display capture + the mic-mixed stream that is recorded instead. */
+  const screenStreamRef = useRef<MediaStream | null>(null);
+  const combinedStreamRef = useRef<MediaStream | null>(null);
   const selfRef = useRef<number | null>(null);
 
   const room = access?.room ?? null;
@@ -204,7 +218,7 @@ export default function RoomPage({
 
       const peer = new Peer({
         initiator: from > remoteId,
-        localStream: media,
+        localStream: combinedStreamRef.current ?? media,
         iceServers,
         send: (msg) => link.emit('room:signal', { slug, to: remoteId, ...msg }),
         onState: (state) => {
@@ -257,6 +271,13 @@ export default function RoomPage({
         streamRef.current = null;
         setLocalStream(null);
       }
+      const display = screenStreamRef.current;
+      screenStreamRef.current = null;
+      combinedStreamRef.current = null;
+      if (display) stopStream(display);
+      setScreenStream(null);
+      setSharing(false);
+      setScreenError(null);
     }
 
     function handleJoined(msg: { self: RoomPeer; peers: RoomPeer[] }): void {
@@ -398,6 +419,65 @@ export default function RoomPage({
     if (!track) return;
     track.enabled = !track.enabled;
     setCamOn(track.enabled);
+  }
+
+  /** Return every peer to the camera stream and release the display capture. */
+  function stopScreenShare(): void {
+    const display = screenStreamRef.current;
+    if (!display) return;
+    screenStreamRef.current = null;
+    combinedStreamRef.current = null;
+    stopStream(display);
+    const base = streamRef.current;
+    if (base) {
+      for (const peer of peersRef.current.values()) peer.replaceOutgoingStream(base);
+    }
+    setScreenStream(null);
+    setSharing(false);
+  }
+
+  /**
+   * Share a tab, window or the whole screen. The microphone stays on the
+   * original camera stream, so the mix sent to every peer is just
+   * display-video + mic-audio; stopping the browser's own "Stop sharing"
+   * button lands on the same `ended` handler as our button.
+   */
+  async function shareScreen(): Promise<void> {
+    if (!screenShareSupported()) {
+      setScreenError('Screen sharing is not available in this browser.');
+      return;
+    }
+    setScreenError(null);
+    try {
+      const display = await acquireDisplayStream();
+      // The call may have ended while the browser's picker was open.
+      if (!streamRef.current) {
+        stopStream(display);
+        return;
+      }
+      if (screenStreamRef.current) {
+        stopStream(display);
+        return;
+      }
+      const combined = new MediaStream([
+        ...display.getVideoTracks(),
+        ...streamRef.current.getAudioTracks(),
+      ]);
+      screenStreamRef.current = display;
+      combinedStreamRef.current = combined;
+      for (const track of display.getVideoTracks()) {
+        track.addEventListener('ended', stopScreenShare, { once: true });
+      }
+      for (const peer of peersRef.current.values()) peer.replaceOutgoingStream(combined);
+      setScreenStream(display);
+      setSharing(true);
+    } catch (err) {
+      setScreenError(
+        err instanceof MediaError
+          ? err.message
+          : 'Screen sharing could not start. Try picking a different window or tab.',
+      );
+    }
   }
 
   function endRoom(): void {
@@ -704,6 +784,7 @@ export default function RoomPage({
   }
 
   const remotes = participants.filter((person) => person.id !== selfId);
+  const canShareScreen = screenShareSupported();
 
   return (
     <div className="relative z-10 flex min-h-[100dvh] w-full flex-col">
@@ -755,15 +836,35 @@ export default function RoomPage({
 
       {/* ── Stage ────────────────────────────────────────────────────────── */}
       <main className="min-h-0 flex-1 p-3 sm:p-4">
+        {screenError && (
+          <p
+            className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-warn/30 bg-warn/10 px-3 py-2 text-xs leading-relaxed text-warn"
+            role="alert"
+          >
+            <span className="min-w-0 flex-1">{screenError}</span>
+            <button
+              type="button"
+              className="rounded-lg border border-warn/30 px-2 py-1 text-[11px] font-semibold text-warn hover:bg-warn/15"
+              onClick={() => setScreenError(null)}
+            >
+              Dismiss
+            </button>
+          </p>
+        )}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <VideoTile
-            label="You"
-            stream={camOn ? localStream : null}
-            mirrored
+            label={sharing ? 'You · screen' : 'You'}
+            stream={sharing ? screenStream : camOn ? localStream : null}
+            mirrored={!sharing}
             muted
-            placeholder={camOn ? 'Starting camera…' : 'Camera off'}
+            placeholder={sharing ? 'Sharing your screen…' : camOn ? 'Starting camera…' : 'Camera off'}
             badge={
-              !micOn ? (
+              sharing ? (
+                <span className="flex items-center gap-1 rounded-md bg-accent/85 px-2 py-1 text-[10px] font-semibold text-white">
+                  <ScreenShareIcon className="h-3.5 w-3.5" />
+                  Sharing
+                </span>
+              ) : !micOn ? (
                 <span className="flex h-6 w-6 items-center justify-center rounded-md bg-danger/85 text-white">
                   <MicOffIcon className="h-3.5 w-3.5" />
                 </span>
@@ -820,6 +921,26 @@ export default function RoomPage({
           onClick={toggleCam}
         >
           {camOn ? <CamIcon className="h-5 w-5" /> : <CamOffIcon className="h-5 w-5" />}
+        </DockButton>
+
+        <DockButton
+          label={
+            !canShareScreen
+              ? 'Screen sharing is not supported in this browser'
+              : sharing
+                ? 'Stop sharing your screen'
+                : 'Share a tab, window or your whole screen'
+          }
+          caption={sharing ? 'Stop share' : 'Share'}
+          active={sharing}
+          ariaPressed={sharing}
+          disabled={!canShareScreen}
+          onClick={() => {
+            if (sharing) stopScreenShare();
+            else void shareScreen();
+          }}
+        >
+          <ScreenShareIcon className="h-5 w-5" />
         </DockButton>
 
         <button
@@ -983,6 +1104,7 @@ function DockButton({
   active,
   danger,
   ariaPressed,
+  disabled,
   children,
 }: {
   label: string;
@@ -991,6 +1113,7 @@ function DockButton({
   active?: boolean;
   danger?: boolean;
   ariaPressed?: boolean;
+  disabled?: boolean;
   children: ReactNode;
 }) {
   const circle = danger
@@ -1002,10 +1125,11 @@ function DockButton({
     <button
       type="button"
       onClick={onClick}
+      disabled={disabled}
       title={label}
       aria-label={label}
       aria-pressed={ariaPressed}
-      className="group flex w-14 flex-col items-center gap-1 focus-visible:outline-none"
+      className="group flex w-14 flex-col items-center gap-1 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-40"
     >
       <span
         className={`flex h-11 w-11 items-center justify-center rounded-full border transition-colors ${circle}`}

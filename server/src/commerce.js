@@ -1187,10 +1187,16 @@ async function wallet(user) {
 }
 
 /**
- * Request a payout at any time: the amount is reserved the moment it is
- * requested (the balance can never go negative), the owner sends it to the
- * creator's M-PESA from `/admin` → Earnings, and a rejection refunds the hold.
- * There is no weekly window — a settled sale is withdrawable immediately.
+ * Withdraw at any time. The amount is reserved the moment it is requested
+ * (`balance >= amount` is part of the UPDATE, so the same shilling can never
+ * fund two payouts).
+ *
+ * When Daraja B2C is configured the reservation is immediately sent to the
+ * creator's phone and the entry stays `pending` only until Safaricom's result
+ * callback records the receipt. When B2C is not configured yet the request is
+ * still queued for the owner to send from the M-PESA app — that fallback is
+ * explicit in the response (`instant: false`) so the UI never pretends money
+ * has already moved.
  */
 async function withdraw(user, { phone, amount } = {}) {
   requireDb();
@@ -1203,11 +1209,174 @@ async function withdraw(user, { phone, amount } = {}) {
   if (!mpesa.isValidPhone(normalized)) {
     throw new AuthError('phone', 'Enter the M-PESA number to receive the payout, e.g. 0712 345 678.', 400);
   }
-  const entry = await socialStore.reserveWithdrawal(user.id, value, { phone: normalized });
+
+  const instant = mpesa.payoutsConfigured();
+  const ref = instant
+    ? `matchup-payout-${user.id}-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`
+    : null;
+  const entry = await socialStore.reserveWithdrawal(user.id, value, {
+    phone: normalized,
+    memo: instant ? `Instant payout to ${normalized}` : `Payout to ${normalized}`,
+    providerRef: ref,
+  });
   if (!entry) {
     throw new AuthError('insufficient', 'That is more than your available balance.', 400);
   }
-  return { entry };
+  if (!instant) return { entry, instant: false };
+
+  try {
+    const sent = await mpesa.b2cPayment({
+      phone: normalized,
+      amount: value,
+      originatorId: ref,
+      remarks: 'Matchup creator payout',
+    });
+    const updated = await socialStore.markWithdrawalSent(entry.id, {
+      conversationId: sent.conversationId,
+      memo: `Instant payout to ${normalized} — waiting for M-PESA`,
+    });
+    return { entry: updated || entry, instant: true };
+  } catch (err) {
+    // An ambiguous network/5xx error may mean Safaricom accepted the payout
+    // and the callback is still on its way. Refunding here could pay the
+    // creator twice, so keep the reservation pending and let the callback
+    // (or the owner) settle it.
+    if (err.ambiguous) {
+      const pending = await socialStore
+        .markWithdrawalSent(entry.id, {
+          memo: `Instant payout to ${normalized} — awaiting M-PESA confirmation`,
+        })
+        .catch(() => entry);
+      return { entry: pending || entry, instant: true, pending: true };
+    }
+    // The money never left Safaricom: put the reservation straight back so a
+    // failed payout cannot strand the creator's balance.
+    await socialStore
+      .settleWithdrawal(entry.id, 'failed', {
+        resultCode: err.code || 'payout',
+        description: String(err.message || 'Payout failed.').slice(0, 160),
+        memo: `Payout failed — balance restored (${normalized})`,
+      })
+      .catch(() => undefined);
+    throw new AuthError(
+      'payout-failed',
+      `${err.message || 'M-PESA could not send the payout.'} Your balance was restored.`,
+      502,
+    );
+  }
+}
+
+/**
+ * Send an existing pending withdrawal through B2C. Used by the dashboard
+ * "approve" action so an owner click is an actual payment, not a status flip.
+ *
+ * @returns {Promise<object>} the ledger row (still pending until the callback)
+ */
+async function sendPayout(entryId) {
+  requireDb();
+  if (!mpesa.payoutsConfigured()) {
+    throw new AuthError(
+      'payout-not-configured',
+      'Instant B2C payouts are not configured — add the B2C shortcode, initiator and security credential in Settings, or send this payout from the M-PESA app and mark it paid.',
+      503,
+    );
+  }
+  const entry = await socialStore.getWalletEntry(entryId);
+  if (!entry || entry.kind !== 'withdrawal') {
+    throw new AuthError('not-found', 'That payout does not exist.', 404);
+  }
+  if (entry.status !== 'pending') {
+    throw new AuthError('not-pending', 'That payout has already been processed.', 409);
+  }
+  if (!entry.phone) {
+    throw new AuthError('phone', 'That payout has no destination phone number.', 400);
+  }
+  // A reservation that already carries an originator id was submitted by the
+  // instant-withdraw path. Sending it again from the dashboard would pay the
+  // creator twice; wait for the B2C result instead.
+  if (entry.providerRef) {
+    throw new AuthError(
+      'already-sent',
+      'This payout was already submitted to M-PESA automatically — wait for the result instead of sending it twice.',
+      409,
+    );
+  }
+  const ref = `matchup-payout-${entry.accountId}-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`;
+  // Claim before the call: a fast result callback must find the row, and two
+  // racing clicks must produce exactly one sender.
+  const claimed = await socialStore.setWithdrawalProviderRef(entry.id, ref);
+  if (!claimed) {
+    const latest = await socialStore.getWalletEntry(entry.id);
+    if (latest?.status !== 'pending') {
+      throw new AuthError('not-pending', 'That payout has already been processed.', 409);
+    }
+    throw new AuthError(
+      'already-sent',
+      'This payout was already submitted to M-PESA automatically — wait for the result instead of sending it twice.',
+      409,
+    );
+  }
+  let sent;
+  try {
+    sent = await mpesa.b2cPayment({
+      phone: entry.phone,
+      amount: Math.abs(entry.amount),
+      originatorId: ref,
+      remarks: 'Matchup creator payout',
+    });
+  } catch (err) {
+    if (err.ambiguous) {
+      await socialStore
+        .markWithdrawalSent(entry.id, {
+          memo: `Instant payout to ${entry.phone} — awaiting M-PESA confirmation`,
+        })
+        .catch(() => undefined);
+      throw new AuthError(
+        'payout-unconfirmed',
+        'M-PESA did not confirm the request. It may still complete — check the M-PESA statement before retrying.',
+        502,
+      );
+    }
+    // Definite refusal: no callback is coming, so release the claim. A retry
+    // can then send, and an owner approval will not be mistaken for a
+    // reconciliation of an already-submitted payout.
+    await socialStore.clearWithdrawalProviderRef(entry.id).catch(() => undefined);
+    throw err;
+  }
+  const updated = await socialStore.markWithdrawalSent(entry.id, {
+    conversationId: sent.conversationId,
+    memo: `Instant payout to ${entry.phone} — waiting for M-PESA`,
+  });
+  return updated || entry;
+}
+
+/**
+ * Apply a B2C result callback. Success keeps the reservation and records the
+ * M-PESA receipt; failure refunds it. Unknown ids are ACKed by the route.
+ */
+async function payoutResult(payload) {
+  requireDb();
+  const parsed = mpesa.parsePayoutResult(payload);
+  if (!parsed) return { handled: false };
+  const entry = await socialStore.getWithdrawalByProviderRef(parsed.originatorId);
+  if (!entry) return { handled: false };
+  if (parsed.resultCode === 0) {
+    const updated = await socialStore.settleWithdrawal(entry.id, 'approved', {
+      receipt: parsed.receipt,
+      resultCode: 0,
+      description: parsed.description || 'Payout completed.',
+      conversationId: parsed.conversationId,
+      memo: `M-PESA payout to ${entry.phone || 'creator'}${parsed.receipt ? ` · ${parsed.receipt}` : ''}`,
+    });
+    return { handled: Boolean(updated), entry: updated };
+  }
+  const updated = await socialStore.settleWithdrawal(entry.id, 'failed', {
+    resultCode: parsed.resultCode,
+    description: parsed.description || 'Payout failed.',
+    conversationId: parsed.conversationId,
+    memo: `Payout failed — balance restored (${entry.phone || 'creator'})`,
+  });
+  return { handled: Boolean(updated), entry: updated };
 }
 
 // ── Friend circles ───────────────────────────────────────────────────────────
@@ -1619,6 +1788,8 @@ module.exports = {
   // wallet
   wallet,
   withdraw,
+  sendPayout,
+  payoutResult,
   // friend circles
   createCircle,
   circles,

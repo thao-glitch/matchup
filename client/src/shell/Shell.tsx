@@ -199,25 +199,25 @@ export default function Shell() {
       {!fullBleed && (
         <header className="sticky top-0 z-40 border-b border-white/10 bg-surface/80 backdrop-blur supports-[backdrop-filter]:bg-surface/65">
           <div className="absolute inset-x-0 bottom-0 h-px bg-gradient-to-r from-transparent via-accent/50 to-transparent" aria-hidden="true" />
-          <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-3 px-4 py-3">
-            <Link to="/" className="flex items-center gap-2" aria-label="Matchup home">
-              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-accent to-accent-2 text-xs font-black text-white shadow-[0_6px_16px_-6px_rgba(91,140,255,0.9)]">
+          <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-2 px-3 py-2.5 sm:gap-3 sm:px-4 sm:py-3">
+            <Link to="/" className="flex min-w-0 items-center gap-2" aria-label="Matchup home">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-accent to-accent-2 text-xs font-black text-white shadow-[0_6px_16px_-6px_rgba(91,140,255,0.9)]">
                 M
               </span>
-              <span className="text-sm font-bold tracking-tight text-ink">Matchup</span>
+              <span className="hidden text-sm font-bold tracking-tight text-ink sm:inline">Matchup</span>
             </Link>
 
-            <nav className="flex items-center gap-1.5 text-xs">
+            <nav className="flex min-w-0 items-center gap-0.5 text-xs sm:gap-1.5">
               <Link
                 to="/circles"
-                className="rounded-lg p-2 text-muted transition-colors hover:bg-white/5 hover:text-ink"
+                className="hidden rounded-lg p-2 text-muted transition-colors hover:bg-white/5 hover:text-ink sm:inline-flex"
                 aria-label="Friend circles"
               >
                 <UsersIcon className="h-4.5 w-4.5" />
               </Link>
               <Link
                 to="/bookings"
-                className="rounded-lg p-2 text-muted transition-colors hover:bg-white/5 hover:text-ink"
+                className="hidden rounded-lg p-2 text-muted transition-colors hover:bg-white/5 hover:text-ink sm:inline-flex"
                 aria-label="1:1 bookings"
               >
                 <ChatIcon className="h-4.5 w-4.5" />
@@ -239,7 +239,7 @@ export default function Shell() {
               {account ? (
                 <Link
                   to="/profile"
-                  className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-2.5 py-1.5 text-ink transition-colors hover:bg-white/10"
+                  className="flex min-w-0 items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-2 py-1.5 text-ink transition-colors hover:bg-white/10 sm:px-2.5"
                 >
                   <Avatar
                     username={account.username}
@@ -247,12 +247,14 @@ export default function Shell() {
                     className="h-6 w-6"
                     letterClass="text-[11px]"
                   />
-                  <span className="max-w-[9rem] truncate font-medium">{account.username}</span>
+                  <span className="hidden max-w-[9rem] truncate font-medium sm:inline">
+                    {account.username}
+                  </span>
                 </Link>
               ) : (
                 <button
                   type="button"
-                  className="btn btn-primary px-3 py-1.5 text-xs"
+                  className="btn btn-primary px-2.5 py-1.5 text-xs sm:px-3"
                   onClick={() => setAuthPrompt('Sign in to post, pay and call.')}
                 >
                   Sign in
@@ -263,12 +265,16 @@ export default function Shell() {
         </header>
       )}
 
-      <main className={`flex-1 ${fullBleed ? '' : 'mx-auto w-full max-w-5xl px-4 pb-24 pt-5 sm:px-6'}`}>
+      <main
+        className={`min-w-0 flex-1 ${
+          fullBleed ? '' : 'mx-auto w-full max-w-5xl px-3 pb-[calc(6rem+env(safe-area-inset-bottom))] pt-5 sm:px-6'
+        }`}
+      >
         {content}
       </main>
 
       {!fullBleed && (
-        <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-surface/90 backdrop-blur">
+        <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-surface/90 pb-[env(safe-area-inset-bottom)] backdrop-blur">
           <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-accent/40 to-transparent" aria-hidden="true" />
           <div className="mx-auto grid w-full max-w-5xl grid-cols-6">
             {TABS.map((tab) => {

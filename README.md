@@ -470,9 +470,11 @@ including what to ask Safaricom for: [docs/PAYMENTS.md](docs/PAYMENTS.md).
 
 Payouts are on demand: a settled sale credits the creator's wallet with the net
 share immediately, and a creator can request a withdrawal in `/wallet` at any
-time — there is no weekly payout day. Send the money to their M-PESA number and
-approve the request in `Earnings → Payout requests`; rejecting refunds the
-reservation.
+time — there is no weekly payout day. With Daraja B2C configured in
+**Settings → M-PESA**, the money goes straight to their phone and the receipt
+lands on the wallet statement automatically. Without B2C, send it from the
+M-PESA app and approve the request in `Earnings → Payout requests`; rejecting
+refunds the reservation. A payout already submitted to B2C is never sent twice.
 
 Paid content access is timed, never permanent: creators choose the window
 (15 minutes to 24 hours) when they publish, and a purchase grants exactly

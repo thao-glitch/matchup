@@ -26,10 +26,16 @@ const settings = require('./settings');
 const TZ_OFFSET_MS = 3 * 60 * 60 * 1000; // Daraja timestamps are East Africa Time
 
 class MpesaError extends Error {
-  constructor(message, code = 'mpesa') {
+  constructor(message, code = 'mpesa', { ambiguous = false } = {}) {
     super(message);
     this.name = 'MpesaError';
     this.code = code;
+    /**
+     * True when the request may have reached Safaricom but we never saw a
+     * reply (network drop, 5xx, gateway timeout). Callers must NOT refund a
+     * reservation on an ambiguous error: the payout may still complete.
+     */
+    this.ambiguous = ambiguous;
   }
 }
 
@@ -248,6 +254,178 @@ async function queryStatus(checkoutRequestId) {
 }
 
 /**
+ * Instant creator payouts (B2C).
+ *
+ * STK push is a collection rail; it cannot send money back to a phone. The
+ * same Daraja credentials can call B2C once Safaricom has approved B2C on the
+ * organisation shortcode and the owner has created an API operator with the
+ * ORG B2C API Initiator role. This module deliberately keeps the payout
+ * credential separate from the STK passkey: the B2C `SecurityCredential` is
+ * the initiator password encrypted with Safaricom's public certificate, not
+ * the Lipa na M-PESA passkey.
+ */
+function payoutsConfigured() {
+  const cfg = config();
+  return Boolean(
+    cfg.enabled &&
+      cfg.payoutsEnabled &&
+      cfg.consumerKey &&
+      cfg.consumerSecret &&
+      (cfg.payoutShortcode || cfg.shortcode) &&
+      cfg.initiatorName &&
+      cfg.securityCredential,
+  );
+}
+
+/** The origin of the configured callback, used for the default B2C URLs. */
+function callbackOrigin() {
+  const raw = String(config().callbackUrl || '').trim();
+  if (!raw) return '';
+  try {
+    return new URL(raw).origin;
+  } catch {
+    return '';
+  }
+}
+
+/** Default result/timeout URLs; public and free of the words Daraja refuses. */
+function payoutUrls() {
+  const cfg = config();
+  const origin = callbackOrigin();
+  const result = String(cfg.payoutResultUrl || '').trim() || (origin ? `${origin}/api/payouts/notify` : '');
+  const timeout = String(cfg.payoutTimeoutUrl || '').trim() || (origin ? `${origin}/api/payouts/timeout` : '');
+  return { result, timeout };
+}
+
+/**
+ * Ask Daraja to send money to a phone. Returns once Safaricom has *accepted*
+ * the request; the final success/failure arrives on the result URL.
+ *
+ * `originatorId` is generated and persisted by the caller before this call so
+ * a callback that races the HTTP response can still find its ledger row.
+ *
+ * @param {{ phone: string, amount: number, originatorId: string, remarks?: string }} opts
+ * @returns {Promise<{ originatorId: string, conversationId: string, description: string }>}
+ */
+async function b2cPayment({ phone, amount, originatorId, remarks }) {
+  const cfg = config();
+  if (!payoutsConfigured()) {
+    throw new MpesaError(
+      'Instant payouts are not configured yet — add the B2C shortcode, initiator and security credential in Settings.',
+      'payout-not-configured',
+    );
+  }
+  const msisdn = normalizePhone(phone);
+  if (!isValidPhone(msisdn)) {
+    throw new MpesaError('Enter a valid Safaricom number, e.g. 0712 345 678.', 'invalid-phone');
+  }
+  const urls = payoutUrls();
+  if (!/^https:\/\//i.test(urls.result) || !/^https:\/\//i.test(urls.timeout)) {
+    throw new MpesaError(
+      'B2C needs public https result and timeout URLs — save the STK callback URL first, or fill the payout URLs in Settings.',
+      'payout-url',
+    );
+  }
+
+  const shillings = Math.max(1, Math.round(Number(amount) || 0));
+  const payload = {
+    OriginatorConversationID: String(originatorId).slice(0, 80),
+    InitiatorName: cfg.initiatorName,
+    SecurityCredential: cfg.securityCredential,
+    CommandID: 'BusinessPayment',
+    Amount: shillings,
+    PartyA: String(cfg.payoutShortcode || cfg.shortcode),
+    PartyB: msisdn,
+    Remarks: String(remarks || cfg.payoutRemarks || 'Matchup payout').slice(0, 100),
+    QueueTimeOutURL: urls.timeout,
+    ResultURL: urls.result,
+    Occasion: 'Payout',
+  };
+
+  const post = async (token, path = '/mpesa/b2c/v3/paymentrequest') => {
+    try {
+      return await fetch(`${baseUrl()}${path}`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${token}`,
+          'content-type': 'application/json',
+          accept: 'application/json',
+        },
+        body: JSON.stringify(payload),
+      });
+    } catch (err) {
+      // The request may have reached Safaricom even though the reply never
+      // arrived — treat this as ambiguous, never as a safe-to-refund failure.
+      throw new MpesaError(
+        `Could not confirm the M-PESA reply (${err.message}).`,
+        'network',
+        { ambiguous: true },
+      );
+    }
+  };
+
+  let path = '/mpesa/b2c/v3/paymentrequest';
+  let res = await post(await getAuthToken(), path);
+  // Daraja v3 is current; some older production apps still expose v1 only.
+  if (res.status === 404) {
+    path = '/mpesa/b2c/v1/paymentrequest';
+    res = await post(await getAuthToken(), path);
+  }
+  if (res.status === 401) {
+    await getAuthToken({ force: true });
+    res = await post(await getAuthToken(), path);
+  }
+  if (res.status === 408 || res.status >= 500) {
+    throw new MpesaError(
+      `M-PESA did not reply (HTTP ${res.status}) — the payout may still complete.`,
+      'network',
+      { ambiguous: true },
+    );
+  }
+
+  const body = await res.json().catch(() => ({}));
+  if (String(body.ResponseCode) !== '0' || !body.ConversationID) {
+    const message =
+      body.errorMessage ||
+      body.ResponseDescription ||
+      body.ResultDesc ||
+      (body.ResponseCode ? `M-PESA refused the payout (${body.ResponseCode}).` : 'M-PESA did not accept the payout.');
+    throw new MpesaError(String(message), 'payout-rejected');
+  }
+
+  return {
+    originatorId: String(body.OriginatorConversationID || originatorId),
+    conversationId: String(body.ConversationID),
+    description: String(body.ResponseDescription || 'Payout accepted by M-PESA.'),
+  };
+}
+
+/**
+ * Normalize a B2C result (or timeout) callback.
+ *
+ * Shape:
+ *   { Result: { ResultCode, ResultDesc, OriginatorConversationID,
+ *               ConversationID, ResultParameters: { ResultParameter: [...] } } }
+ *
+ * The receipt is only present on success; failures still carry the id, which
+ * is what lets us refund the right reservation.
+ */
+function parsePayoutResult(raw) {
+  const result = raw?.Result || raw?.result || raw?.Body?.Result;
+  if (!result || !result.OriginatorConversationID) return null;
+  const parameters = result.ResultParameters?.ResultParameter || [];
+  const find = (key) => parameters.find((item) => item.Key === key)?.Value ?? null;
+  return {
+    originatorId: String(result.OriginatorConversationID),
+    conversationId: String(result.ConversationID || ''),
+    resultCode: Number(result.ResultCode ?? 1),
+    description: String(result.ResultDesc || ''),
+    receipt: find('TransactionReceipt') == null ? null : String(find('TransactionReceipt')),
+    amount: find('TransactionAmount') == null ? null : Number(find('TransactionAmount')),
+  };
+}
+
+/**
  * Diagnose the Daraja setup, one requirement at a time.
  *
  * "M-PESA is not working" is four different problems with four different
@@ -404,6 +582,10 @@ module.exports = {
   stkPush,
   transactionType,
   queryStatus,
+  payoutsConfigured,
+  payoutUrls,
+  b2cPayment,
+  parsePayoutResult,
   testConnection,
   parseCallback,
   ACK,

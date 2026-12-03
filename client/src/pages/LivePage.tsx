@@ -183,6 +183,9 @@ export default function LivePage({
           className="photo absolute inset-0 h-full w-full"
         />
         <div className="absolute inset-0 photo-scrim" />
+        {/* Stronger local wash: the hero photograph is bright at the top,
+            where the headline sits — it has to stay readable on a phone. */}
+        <div className="absolute inset-0 bg-gradient-to-b from-surface/75 via-surface/45 to-surface/70 sm:bg-gradient-to-r sm:from-surface/85 sm:via-surface/45 sm:to-surface/10" />
         <div
           className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full bg-accent/20 blur-3xl"
           aria-hidden="true"

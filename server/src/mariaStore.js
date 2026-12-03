@@ -386,10 +386,17 @@ const SCHEMA_WALLET_ENTRIES = `
     status      VARCHAR(16)      NOT NULL DEFAULT 'posted',
     charge_id   INT UNSIGNED     NULL DEFAULT NULL,
     memo        VARCHAR(160)     NULL DEFAULT NULL,
+    phone       VARCHAR(24)      NULL DEFAULT NULL,
+    provider_ref VARCHAR(80)     NULL DEFAULT NULL,
+    provider_conversation VARCHAR(80) NULL DEFAULT NULL,
+    receipt     VARCHAR(32)      NULL DEFAULT NULL,
+    result_code VARCHAR(16)      NULL DEFAULT NULL,
+    result_desc VARCHAR(160)     NULL DEFAULT NULL,
     created_at  TIMESTAMP        NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
     KEY idx_wallet_entries_account (account_id, created_at),
-    KEY idx_wallet_entries_status (status, created_at)
+    KEY idx_wallet_entries_status (status, created_at),
+    KEY idx_wallet_entries_provider (provider_ref)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
 `;
 
@@ -825,12 +832,14 @@ async function applySchema() {
   await ensurePostColumns();
   await ensureRoomColumns();
   await ensureChargeColumns();
+  await ensureWalletColumns();
   // Existing databases predate these cleanup indexes.
   await ensureIndex('posts', 'idx_posts_media', 'media_key');
   await ensureIndex('posts', 'idx_posts_circle', 'circle_id, id');
   await ensureIndex('rooms', 'idx_rooms_circle', 'circle_id, status');
   await ensureIndex('rooms', 'idx_rooms_booking', 'booking_id');
   await ensureIndex('media_blobs', 'idx_media_created', 'created_at');
+  await ensureIndex('wallet_entries', 'idx_wallet_entries_provider', 'provider_ref');
   // One Google identity can never fan out into two accounts.
   await ensureIndex('accounts', 'uq_accounts_google', 'google_sub', { unique: true });
   await pool.query(PURGE); // one cleanup per boot too
@@ -877,6 +886,20 @@ const ROOM_COLUMNS = [
 ];
 const ensureRoomColumns = () => ensureColumns('rooms', ROOM_COLUMNS);
 const ensureChargeColumns = () => ensureColumns('charges', CHARGE_COLUMNS);
+/**
+ * Payout reconciliation columns: the destination phone, the Daraja
+ * OriginatorConversationID (written before the B2C call so a fast callback
+ * still finds the row), the Safaricom ConversationID, and the final receipt.
+ */
+const WALLET_COLUMNS = [
+  ['phone', 'VARCHAR(24) NULL DEFAULT NULL'],
+  ['provider_ref', 'VARCHAR(80) NULL DEFAULT NULL'],
+  ['provider_conversation', 'VARCHAR(80) NULL DEFAULT NULL'],
+  ['receipt', 'VARCHAR(32) NULL DEFAULT NULL'],
+  ['result_code', 'VARCHAR(16) NULL DEFAULT NULL'],
+  ['result_desc', 'VARCHAR(160) NULL DEFAULT NULL'],
+];
+const ensureWalletColumns = () => ensureColumns('wallet_entries', WALLET_COLUMNS);
 
 /** Add a missing index once; `CREATE INDEX IF NOT EXISTS` is not portable. */
 async function ensureIndex(table, name, columns, { unique = false } = {}) {
@@ -2065,6 +2088,39 @@ async function queryRead(sql, params = []) {
   return query(sql, params);
 }
 
+/**
+ * Run several statements on one connection with commit/rollback. Money moves
+ * use this so a reservation and its ledger row (or a refund and its status)
+ * can never land half-applied.
+ *
+ * @template T
+ * @param {(conn: import('mysql2/promise').PoolConnection) => Promise<T>} fn
+ * @returns {Promise<T>}
+ */
+async function withTransaction(fn) {
+  if (!pool) {
+    const err = new Error('database not ready');
+    err.code = 'DB_UNAVAILABLE';
+    throw err;
+  }
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const result = await fn(conn);
+    await conn.commit();
+    return result;
+  } catch (err) {
+    try {
+      await conn.rollback();
+    } catch {
+      /* connection already gone — release below */
+    }
+    throw err;
+  } finally {
+    conn.release();
+  }
+}
+
 module.exports = {
   configured,
   init,
@@ -2073,6 +2129,7 @@ module.exports = {
   close,
   query,
   queryRead,
+  withTransaction,
   loadPassport,
   savePassport,
   createAccount,

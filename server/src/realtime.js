@@ -96,15 +96,19 @@ const MAX_MEDIA_CHUNK_CHARS = 90_000;
 /** Validate one relayed MediaRecorder slice before it reaches the DB. */
 function isMediaChunk(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
-  return (
-    typeof raw.mime === 'string' &&
-    raw.mime.length > 0 &&
-    raw.mime.length <= 80 &&
-    typeof raw.data === 'string' &&
-    raw.data.length > 0 &&
-    raw.data.length <= MAX_MEDIA_CHUNK_CHARS &&
-    Number.isInteger(raw.seq)
-  );
+  if (
+    typeof raw.mime !== 'string' ||
+    raw.mime.length === 0 ||
+    raw.mime.length > 80 ||
+    typeof raw.data !== 'string' ||
+    !Number.isInteger(raw.seq)
+  ) {
+    return false;
+  }
+  // A reset marker carries no media — it tells the receiver to rebuild its
+  // MediaSource before the first chunk from the new recorder arrives.
+  if (raw.reset === true) return raw.data.length === 0;
+  return raw.data.length > 0 && raw.data.length <= MAX_MEDIA_CHUNK_CHARS;
 }
 
 // Per-instance, best-effort buckets: an instance only sees its own traffic,

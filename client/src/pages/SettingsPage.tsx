@@ -1,22 +1,25 @@
 /**
- * Settings — profile photos, account facts, the 18+ acknowledgement, how
- * money works here, and the session.
+ * Settings — editable profile details, profile photos, the 18+ acknowledgement,
+ * how money works here, and the session.
  *
- * The photo card is the one screen that writes: a profile picture and a
- * background photo are what other people actually see, so they belong to the
- * account rather than to the video lobby. Everything else here is read-only
- * apart from two actions (the acknowledgement and sign-out): profile editing
- * lives in the video app's lobby, and there is deliberately no
- * "un-acknowledge" API — the flag only ever says *this device* has been told,
- * so the card reflects that state and stops there.
+ * Profile editing lives here as well as in the lobby: a Google sign-up can
+ * finish its details in either place, and anyone can come back later to change
+ * their username, age, gender, country or matching preferences.
  */
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { PageProps } from '../shell/pageProps';
 import { AuthError, saveAccountProfile, signOutAccount } from '../lib/auth';
 import { Link, navigate } from '../lib/router';
 import { formatKes, removePhoto, SocialError, uploadPhoto, type PhotoKind } from '../lib/social';
-import { countryName } from '../lib/countries';
+import { countryName, countryOptions } from '../lib/countries';
 import { mediaSrc } from '../lib/mediaUrl';
+import {
+  GENDERS,
+  PREFERENCES,
+  type Gender,
+  type Preference,
+  type Profile,
+} from '../types';
 import Avatar from '../components/Avatar';
 import {
   CamIcon,
@@ -34,6 +37,22 @@ import {
 /** Photos are validated server-side too — this just fails faster in the UI. */
 const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 const PHOTO_MAX_BYTES = 4 * 1024 * 1024;
+const AGES = Array.from({ length: 82 }, (_, i) => 18 + i); // 18 … 99
+
+const GENDER_LABEL: Record<Gender, string> = {
+  female: 'Female',
+  male: 'Male',
+  nonbinary: 'Non-binary',
+  other: 'Other',
+};
+
+const PREF_LABEL: Record<Preference, string> = {
+  any: 'Any gender',
+  female: 'Women',
+  male: 'Men',
+  nonbinary: 'Non-binary',
+  other: 'Other',
+};
 
 export default function SettingsPage({
   account,
@@ -49,6 +68,18 @@ export default function SettingsPage({
   const [nameError, setNameError] = useState<string | null>(null);
   const [nameSaved, setNameSaved] = useState(false);
 
+  // The rest of the profile — age, gender, country and matching preferences.
+  const [ageDraft, setAgeDraft] = useState(25);
+  const [genderDraft, setGenderDraft] = useState<Gender>('other');
+  const [countryDraft, setCountryDraft] = useState('');
+  const [prefsDraft, setPrefsDraft] = useState<Preference[]>(['any']);
+  const [ageMinDraft, setAgeMinDraft] = useState(18);
+  const [ageMaxDraft, setAgeMaxDraft] = useState(60);
+  const [detailsBusy, setDetailsBusy] = useState(false);
+  const [detailsError, setDetailsError] = useState<string | null>(null);
+  const [detailsSaved, setDetailsSaved] = useState(false);
+  const countries = useMemo(() => countryOptions(), []);
+
   // Profile photos — one shared busy flag so avatar and banner cannot be
   // swapped while the other request is still in flight.
   const [photoBusy, setPhotoBusy] = useState<PhotoKind | null>(null);
@@ -59,8 +90,26 @@ export default function SettingsPage({
   useEffect(() => {
     setUsernameDraft(account?.username ?? '');
     setNameError(null);
-    setNameSaved(false);
   }, [account?.username]);
+
+  // A different account (or sign-out) starts with clean confirmation banners;
+  // saving the *same* account must not wipe the "saved" message it just set.
+  useEffect(() => {
+    setNameSaved(false);
+    setDetailsSaved(false);
+  }, [account?.id]);
+
+  useEffect(() => {
+    const profile = account?.profile;
+    if (!profile) return;
+    setAgeDraft(profile.age);
+    setGenderDraft(profile.gender);
+    setCountryDraft(profile.country);
+    setPrefsDraft(profile.preferredGenders.length ? profile.preferredGenders : ['any']);
+    setAgeMinDraft(profile.ageMin);
+    setAgeMaxDraft(profile.ageMax);
+    setDetailsError(null);
+  }, [account?.profile]);
 
   const commerce = config.commerce;
   const age = Number(account?.profile?.age);
@@ -150,6 +199,73 @@ export default function SettingsPage({
     }
   }
 
+  function togglePrefDraft(pref: Preference): void {
+    setPrefsDraft((current) => {
+      if (pref === 'any') return ['any'];
+      const withoutAny = current.filter((p) => p !== 'any');
+      const next = current.includes(pref)
+        ? withoutAny.filter((p) => p !== pref)
+        : [...withoutAny, pref];
+      return next.length === 0 ? ['any'] : next;
+    });
+    setDetailsSaved(false);
+  }
+
+  function changeAgeDraft(next: number): void {
+    setAgeDraft(next);
+    setAgeMinDraft((min) => Math.min(min, next));
+    setAgeMaxDraft((max) => Math.max(max, next));
+    setDetailsSaved(false);
+  }
+
+  /** Save age/gender/country/preferences; the username has its own action. */
+  async function saveProfileDetails(): Promise<void> {
+    if (!account || detailsBusy) return;
+    setDetailsError(null);
+    setDetailsSaved(false);
+    if (!Number.isFinite(ageDraft) || ageDraft < 18 || ageDraft > 99) {
+      setDetailsError('You must be 18 or older to use Matchup.');
+      return;
+    }
+    if (!genderDraft) {
+      setDetailsError('Select your gender.');
+      return;
+    }
+    if (!countryDraft) {
+      setDetailsError('Select your country.');
+      return;
+    }
+    if (ageMinDraft > ageMaxDraft) {
+      setDetailsError('Minimum age must be lower than maximum age.');
+      return;
+    }
+    if (ageDraft < ageMinDraft || ageDraft > ageMaxDraft) {
+      setDetailsError('Your preferred age range has to include your own age.');
+      return;
+    }
+    const next: Profile = {
+      username: account.username,
+      age: ageDraft,
+      gender: genderDraft,
+      country: countryDraft,
+      preferredGenders: prefsDraft.length ? prefsDraft : ['any'],
+      ageMin: ageMinDraft,
+      ageMax: ageMaxDraft,
+    };
+    setDetailsBusy(true);
+    try {
+      const user = await saveAccountProfile(next);
+      onAccountChange(user);
+      setDetailsSaved(true);
+    } catch (err) {
+      setDetailsError(
+        err instanceof AuthError ? err.message : 'Could not save your profile — try again.',
+      );
+    } finally {
+      setDetailsBusy(false);
+    }
+  }
+
   return (
     <div className="space-y-5">
       {/* ── Account ──────────────────────────────────────────────────────── */}
@@ -226,8 +342,8 @@ export default function SettingsPage({
                 </button>
               </div>
               <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
-                You can change your username whenever you want. Age, gender and country are set in
-                the video app lobby.
+                You can change your username whenever you want. Your age, gender, country and
+                matching preferences are below.
               </p>
               {nameError && (
                 <p className="mt-2 rounded-xl border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
@@ -237,6 +353,169 @@ export default function SettingsPage({
               {nameSaved && !nameError && (
                 <p className="mt-2 rounded-xl border border-ok/30 bg-ok/10 px-3 py-2 text-xs text-ok">
                   Username saved.
+                </p>
+              )}
+            </div>
+
+            {/* ── Editable profile details ─────────────────────────────── */}
+            <div className="mt-4 rounded-xl border border-white/10 bg-surface-2/60 p-3.5">
+              <p className="text-xs font-semibold uppercase tracking-wide text-muted">
+                Profile details
+              </p>
+              <div className="mt-2.5 grid gap-3 sm:grid-cols-3">
+                <div>
+                  <label className="label" htmlFor="settings-age">
+                    Age
+                  </label>
+                  <select
+                    id="settings-age"
+                    className="field"
+                    value={ageDraft}
+                    onChange={(event) => changeAgeDraft(Number(event.target.value))}
+                  >
+                    {AGES.map((n) => (
+                      <option key={n} value={n}>
+                        {n}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="label" htmlFor="settings-gender">
+                    Gender
+                  </label>
+                  <select
+                    id="settings-gender"
+                    className="field"
+                    value={genderDraft}
+                    onChange={(event) => {
+                      setGenderDraft(event.target.value as Gender);
+                      setDetailsSaved(false);
+                    }}
+                  >
+                    {GENDERS.map((g) => (
+                      <option key={g} value={g}>
+                        {GENDER_LABEL[g]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="label" htmlFor="settings-country">
+                    Country
+                  </label>
+                  <select
+                    id="settings-country"
+                    className="field"
+                    value={countryDraft}
+                    onChange={(event) => {
+                      setCountryDraft(event.target.value);
+                      setDetailsSaved(false);
+                    }}
+                  >
+                    <option value="" disabled>
+                      Select a country…
+                    </option>
+                    {countries.map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <span className="label mt-3 block">Connect me with</span>
+              <div className="flex flex-wrap gap-2">
+                {PREFERENCES.map((pref) => {
+                  const active = prefsDraft.includes(pref);
+                  return (
+                    <button
+                      key={pref}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => togglePrefDraft(pref)}
+                      className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
+                        active
+                          ? 'border-accent/70 bg-accent/20 text-ink'
+                          : 'border-white/10 bg-white/5 text-muted hover:border-white/25 hover:text-ink'
+                      }`}
+                    >
+                      {PREF_LABEL[pref]}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="mt-3 grid grid-cols-2 gap-3">
+                <div>
+                  <label className="label" htmlFor="settings-age-min">
+                    Age from
+                  </label>
+                  <select
+                    id="settings-age-min"
+                    className="field"
+                    value={ageMinDraft}
+                    onChange={(event) => {
+                      setAgeMinDraft(Number(event.target.value));
+                      setDetailsSaved(false);
+                    }}
+                  >
+                    {AGES.map((n) => (
+                      <option key={n} value={n}>
+                        {n}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="label" htmlFor="settings-age-max">
+                    Age to
+                  </label>
+                  <select
+                    id="settings-age-max"
+                    className="field"
+                    value={ageMaxDraft}
+                    onChange={(event) => {
+                      setAgeMaxDraft(Number(event.target.value));
+                      setDetailsSaved(false);
+                    }}
+                  >
+                    {AGES.filter((n) => n >= ageMinDraft).map((n) => (
+                      <option key={n} value={n}>
+                        {n}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                className="btn btn-primary mt-3 w-full"
+                onClick={() => void saveProfileDetails()}
+                disabled={detailsBusy}
+              >
+                {detailsBusy ? (
+                  <>
+                    <SpinnerIcon className="h-4 w-4" /> Saving…
+                  </>
+                ) : (
+                  'Save profile details'
+                )}
+              </button>
+              <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
+                Age, gender and country are on your public profile and drive matching. They must
+                be accurate — the age range always includes your own age.
+              </p>
+              {detailsError && (
+                <p className="mt-2 rounded-xl border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
+                  {detailsError}
+                </p>
+              )}
+              {detailsSaved && !detailsError && (
+                <p className="mt-2 rounded-xl border border-ok/30 bg-ok/10 px-3 py-2 text-xs text-ok">
+                  Profile details saved.
                 </p>
               )}
             </div>

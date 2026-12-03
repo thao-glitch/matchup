@@ -79,6 +79,13 @@ interface MpesaForm {
   baseUrl: string;
   callbackUrl: string;
   description: string;
+  payoutsEnabled: boolean;
+  payoutShortcode: string;
+  initiatorName: string;
+  securityCredential: string;
+  payoutResultUrl: string;
+  payoutTimeoutUrl: string;
+  payoutRemarks: string;
 }
 
 /** Daraja secrets arrive masked as `••••••••` and the server keeps the stored
@@ -701,6 +708,97 @@ export default function SettingsTab() {
           </Field>
         </div>
 
+        {/* ── Instant creator payouts (B2C) ────────────────────────────── */}
+        <div className="mt-5 rounded-xl border border-white/10 bg-surface-3/60 p-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-ink">Instant creator payouts (B2C)</p>
+              <p className="mt-1 max-w-2xl text-xs leading-relaxed text-muted">
+                STK push only collects money. Paying a creator back to their phone is Daraja B2C:
+                request it on the M-PESA Business portal once, create an API operator with the
+                <span className="font-semibold text-ink"> ORG B2C API Initiator</span> role, then
+                paste the initiator name and the certificate-encrypted security credential here.
+                With these filled every withdrawal is sent immediately; without them requests wait
+                for a manual M-PESA transfer.
+              </p>
+            </div>
+            <Toggle
+              checked={mpesaForm.payoutsEnabled}
+              onChange={(next) => setMpesa('payoutsEnabled', next)}
+              label="Send payouts automatically"
+              hint="Off, withdrawals queue for a manual transfer."
+            />
+          </div>
+
+          <div className="mt-4 grid gap-4 sm:grid-cols-2">
+            <Field
+              label="B2C shortcode"
+              hint="The organisation shortcode B2C was approved on. Leave empty to reuse the STK shortcode when it is the same."
+            >
+              <input
+                className="field font-mono"
+                inputMode="numeric"
+                placeholder="same as shortcode"
+                value={mpesaForm.payoutShortcode}
+                onChange={(event) => setMpesa('payoutShortcode', event.target.value)}
+              />
+            </Field>
+
+            <Field label="Initiator name" hint="The API operator username created under M-PESA Business → API operators.">
+              <input
+                className="field font-mono"
+                value={mpesaForm.initiatorName}
+                onChange={(event) => setMpesa('initiatorName', event.target.value)}
+              />
+            </Field>
+
+            <Field
+              label="Security credential"
+              hint="The initiator password encrypted with Safaricom’s production public certificate and base64-encoded. Masked on read; saving untouched keeps it."
+            >
+              <input
+                className="field font-mono"
+                type="password"
+                autoComplete="off"
+                value={mpesaForm.securityCredential}
+                onChange={(event) => setMpesa('securityCredential', event.target.value)}
+              />
+            </Field>
+
+            <Field label="Payout remarks" hint="Shown on the creator’s M-PESA statement.">
+              <input
+                className="field"
+                value={mpesaForm.payoutRemarks}
+                onChange={(event) => setMpesa('payoutRemarks', event.target.value)}
+              />
+            </Field>
+
+            <Field
+              label="Payout result URL"
+              hint="Leave empty to use https://<host>/api/payouts/notify (derived from the STK callback origin)."
+            >
+              <input
+                className="field font-mono"
+                placeholder="https://matchup-mu.vercel.app/api/payouts/notify"
+                value={mpesaForm.payoutResultUrl}
+                onChange={(event) => setMpesa('payoutResultUrl', event.target.value)}
+              />
+            </Field>
+
+            <Field
+              label="Payout timeout URL"
+              hint="Leave empty to use https://<host>/api/payouts/timeout. Queue timeouts are logged without refunding, because a late result may still pay out."
+            >
+              <input
+                className="field font-mono"
+                placeholder="https://matchup-mu.vercel.app/api/payouts/timeout"
+                value={mpesaForm.payoutTimeoutUrl}
+                onChange={(event) => setMpesa('payoutTimeoutUrl', event.target.value)}
+              />
+            </Field>
+          </div>
+        </div>
+
         {/* ── The self-check ────────────────────────────────────────────── */}
         <div className="mt-5 rounded-xl border border-white/10 bg-surface-3/60 p-4">
           <p className="text-sm font-semibold text-ink">Test the connection</p>
@@ -900,6 +998,13 @@ function toMpesaForm(mpesa: MpesaSettings): MpesaForm {
     baseUrl: mpesa.baseUrl,
     callbackUrl: mpesa.callbackUrl,
     description: mpesa.description,
+    payoutsEnabled: mpesa.payoutsEnabled,
+    payoutShortcode: mpesa.payoutShortcode,
+    initiatorName: mpesa.initiatorName,
+    securityCredential: mpesa.securityCredential,
+    payoutResultUrl: mpesa.payoutResultUrl,
+    payoutTimeoutUrl: mpesa.payoutTimeoutUrl,
+    payoutRemarks: mpesa.payoutRemarks,
   };
 }
 
@@ -962,6 +1067,19 @@ function diffMpesa(form: MpesaForm, remote: MpesaSettings): Partial<MpesaSetting
   if (callbackUrl !== remote.callbackUrl) out.callbackUrl = callbackUrl;
   const description = form.description.trim();
   if (description !== remote.description) out.description = description;
+  if (form.payoutsEnabled !== remote.payoutsEnabled) out.payoutsEnabled = form.payoutsEnabled;
+  const payoutShortcode = form.payoutShortcode.trim();
+  if (payoutShortcode !== remote.payoutShortcode) out.payoutShortcode = payoutShortcode;
+  const initiatorName = form.initiatorName.trim();
+  if (initiatorName !== remote.initiatorName) out.initiatorName = initiatorName;
+  const securityCredential = form.securityCredential.trim();
+  if (securityCredential !== remote.securityCredential) out.securityCredential = securityCredential;
+  const payoutResultUrl = form.payoutResultUrl.trim();
+  if (payoutResultUrl !== remote.payoutResultUrl) out.payoutResultUrl = payoutResultUrl;
+  const payoutTimeoutUrl = form.payoutTimeoutUrl.trim();
+  if (payoutTimeoutUrl !== remote.payoutTimeoutUrl) out.payoutTimeoutUrl = payoutTimeoutUrl;
+  const payoutRemarks = form.payoutRemarks.trim();
+  if (payoutRemarks !== remote.payoutRemarks) out.payoutRemarks = payoutRemarks;
   return out;
 }
 

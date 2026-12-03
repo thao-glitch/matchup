@@ -55,6 +55,65 @@ export async function acquireLocalMedia(): Promise<MediaStream> {
   }
 }
 
+/** `true` when this browser can share a tab, window or the whole screen. */
+export function screenShareSupported(): boolean {
+  return Boolean(navigator.mediaDevices?.getDisplayMedia);
+}
+
+/**
+ * Capture a tab/window/screen for screen sharing. The browser's own picker
+ * lets the sharer choose the surface; audio stays on the microphone, so no
+ * system/tab audio is requested here.
+ */
+export async function acquireDisplayStream(): Promise<MediaStream> {
+  if (!navigator.mediaDevices?.getDisplayMedia) {
+    throw new MediaError({
+      code: 'media-missing',
+      title: 'Screen sharing is not available',
+      message:
+        'This browser does not expose getDisplayMedia. Use a current Chrome, Edge, Firefox or Safari over https:// to share your screen.',
+    });
+  }
+  try {
+    return await navigator.mediaDevices.getDisplayMedia({
+      video: { frameRate: { ideal: 15, max: 30 } },
+      audio: false,
+    });
+  } catch (err) {
+    throw new MediaError(describeDisplayError(err));
+  }
+}
+
+/** Screen capture has its own failure language — a cancelled picker is not. */
+export function describeDisplayError(err: unknown): AppError {
+  const name = err instanceof DOMException ? err.name : '';
+  switch (name) {
+    case 'NotAllowedError':
+    case 'PermissionDeniedError':
+    case 'AbortError':
+      return {
+        code: 'media-denied',
+        title: 'Screen share cancelled',
+        message: 'No screen was selected. Tap Share screen again and pick a tab, window or display.',
+      };
+    case 'NotReadableError':
+      return {
+        code: 'media-missing',
+        title: 'Screen is not available',
+        message: 'The browser could not capture that surface. Pick another window or tab and retry.',
+      };
+    default:
+      return {
+        code: 'media-missing',
+        title: 'Unable to share the screen',
+        message:
+          err instanceof Error && err.message
+            ? err.message
+            : 'Something went wrong while starting screen sharing.',
+      };
+  }
+}
+
 /** Turn a raw DOMException into something a human can act on. */
 export function describeMediaError(err: unknown): AppError {
   const name = err instanceof DOMException ? err.name : '';
