@@ -13,8 +13,16 @@ import type { PageProps } from '../shell/pageProps';
 import type { Post } from '../types/social';
 import { SocialError, createPost, formatKes, netOf, uploadMedia } from '../lib/social';
 import { accessLabel } from '../lib/duration';
+import { makeBlurredPreview } from '../lib/preview';
 import { Link, navigate } from '../lib/router';
-import { AlertIcon, CamIcon, CheckIcon, LockIcon, SpinnerIcon } from '../components/icons';
+import {
+  AlertIcon,
+  CamIcon,
+  CheckIcon,
+  EyeOffIcon,
+  LockIcon,
+  SpinnerIcon,
+} from '../components/icons';
 import HeroBanner from '../components/HeroBanner';
 import CameraCapture from '../components/CameraCapture';
 
@@ -55,6 +63,7 @@ export default function CreatePostPage({
   const [preset, setPreset] = useState<string>('60');
   const [customAccess, setCustomAccess] = useState('');
   const [isAdult, setIsAdult] = useState(false);
+  const [isSensitive, setIsSensitive] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [cameraOpen, setCameraOpen] = useState(false);
@@ -153,18 +162,33 @@ export default function CreatePostPage({
 
     try {
       let mediaKey: string | undefined;
+      let previewKey: string | undefined;
       if (file) {
         setStage('upload');
         const uploaded = await uploadMedia(file, { directUpload: config.media.directUpload });
         mediaKey = uploaded.key;
+
+        // Locked and sensitive posts both need the irreversible teaser. Free,
+        // ordinary posts skip the extra upload entirely.
+        if (price > 0 || isSensitive) {
+          const teaser = await makeBlurredPreview(file);
+          if (teaser) {
+            const uploadedPreview = await uploadMedia(teaser, {
+              directUpload: config.media.directUpload,
+            });
+            previewKey = uploadedPreview.key;
+          }
+        }
       }
       setStage('publish');
       const { post } = await createPost({
         caption: caption.trim(),
         price,
         isAdult,
+        isSensitive,
         type,
         ...(mediaKey ? { mediaKey } : {}),
+        ...(previewKey ? { previewKey } : {}),
         ...(type === 'link' ? { linkUrl: linkUrl.trim() } : {}),
         ...(price > 0 ? { accessMinutes } : {}),
         ...(circleId ? { circleId } : {}),
@@ -502,6 +526,28 @@ export default function CreatePostPage({
           </label>
         )
       ) : null}
+
+      {/* ── Sensitive media ─────────────────────────────────────────────── */}
+      {needsMedia && (
+        <label className="flex items-center justify-between gap-4 rounded-xl border border-white/10 bg-surface-3/60 px-4 py-3">
+          <span>
+            <span className="flex items-center gap-1.5 text-sm font-medium text-ink">
+              <EyeOffIcon className="h-4 w-4" /> Mark as sensitive
+            </span>
+            <span className="mt-0.5 block text-xs leading-relaxed text-muted">
+              Feeds show a blurred preview with a “Sensitive content” notice until someone taps
+              View. This works on free posts too — it is separate from the price lock.
+            </span>
+          </span>
+          <input
+            type="checkbox"
+            className="h-5 w-5 shrink-0 accent-accent"
+            disabled={busy}
+            checked={isSensitive}
+            onChange={(event) => setIsSensitive(event.target.checked)}
+          />
+        </label>
+      )}
 
       {/* ── Errors ──────────────────────────────────────────────────────── */}
       {fieldError && (

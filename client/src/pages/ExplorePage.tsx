@@ -13,12 +13,12 @@ import type { PageProps } from '../shell/pageProps';
 import type { Post } from '../types/social';
 import { SocialError, formatKes, likePost, listPosts, timeAgo } from '../lib/social';
 import { Link, navigate } from '../lib/router';
-import { mediaSrc } from '../lib/mediaUrl';
-import MediaImg from '../components/MediaImg';
+import PostMedia from '../components/PostMedia';
 import Avatar from '../components/Avatar';
 import CreatorActions from '../components/CreatorActions';
 import {
   CommentIcon,
+  EyeOffIcon,
   GlobeIcon,
   HeartIcon,
   LockIcon,
@@ -436,6 +436,12 @@ function ExploreCard({ post, account, config, requireAuth, onLike }: CardProps) 
               18+
             </span>
           )}
+          {post.isSensitive && (
+            <span className="inline-flex items-center gap-1 rounded-md border border-white/20 bg-white/5 px-1.5 py-0.5 text-[10px] font-bold text-muted">
+              <EyeOffIcon className="h-3 w-3" />
+              Sensitive
+            </span>
+          )}
           {locked && (
             <span className="inline-flex items-center gap-1 rounded-md border border-accent/30 bg-accent/10 px-1.5 py-0.5 text-[10px] font-bold text-accent">
               <LockIcon className="h-3 w-3" />
@@ -447,27 +453,15 @@ function ExploreCard({ post, account, config, requireAuth, onLike }: CardProps) 
 
       {post.type !== 'text' && (
         <div className="mt-3">
-          {hasMedia && post.type === 'image' && (
-            <MediaImg
-              src={mediaSrc(post.mediaUrl)}
-              alt={post.caption || 'Post image'}
-              className="photo max-h-52 w-full"
+          {hasMedia && (
+            <PostMedia
+              post={post}
+              variant="card"
+              ownerView={account?.id === post.creatorId}
             />
           )}
-          {hasMedia && post.type === 'video' && (
-            <video
-              src={mediaSrc(post.mediaUrl)}
-              preload="metadata"
-              muted
-              playsInline
-              className="max-h-52 w-full bg-black object-contain"
-            />
-          )}
-          {!hasMedia && locked && (
-            <div className="flex items-center justify-center gap-2 bg-gradient-to-br from-accent/30 to-accent-2/20 px-4 py-7 text-center text-sm font-semibold text-ink">
-              <LockIcon className="h-4 w-4" />
-              Unlock for {formatKes(post.price)}
-            </div>
+          {!post.mediaUrl && locked && (post.type === 'image' || post.type === 'video') && (
+            <PostMedia post={post} variant="card" />
           )}
           {!hasMedia && !locked && post.type === 'link' && post.linkUrl && (
             <a

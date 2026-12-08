@@ -127,8 +127,12 @@ export interface NewPost {
   caption: string;
   price: number;
   isAdult?: boolean;
+  /** Blur this post in feeds until a viewer taps to reveal it. */
+  isSensitive?: boolean;
   type: 'image' | 'video' | 'link' | 'text';
   mediaKey?: string;
+  /** Blurred, low-resolution image uploaded alongside the original. */
+  previewKey?: string;
   linkUrl?: string;
   /** Timed access for paid posts — minutes, clamped server-side to 1…1440. */
   accessMinutes?: number;

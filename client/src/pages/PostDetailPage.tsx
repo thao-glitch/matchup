@@ -24,9 +24,7 @@ import {
   timeAgo,
 } from '../lib/social';
 import { Link, navigate } from '../lib/router';
-import { accessLabel } from '../lib/duration';
-import { mediaSrc } from '../lib/mediaUrl';
-import MediaImg from '../components/MediaImg';
+import PostMedia from '../components/PostMedia';
 import Avatar from '../components/Avatar';
 import PaySheet from '../components/PaySheet';
 import CreatorActions from '../components/CreatorActions';
@@ -34,6 +32,7 @@ import {
   AlertIcon,
   ArrowLeftIcon,
   CommentIcon,
+  EyeOffIcon,
   HeartIcon,
   LockIcon,
   SpinnerIcon,
@@ -254,7 +253,6 @@ export default function PostDetailPage({
   }
 
   const locked = post.price > 0 && !post.owned;
-  const showMedia = (post.type === 'image' || post.type === 'video') && post.mediaUrl;
   const hideable = post.type === 'image' || post.type === 'video';
 
   return (
@@ -328,6 +326,12 @@ export default function PostDetailPage({
                 18+
               </span>
             )}
+            {post.isSensitive && (
+              <span className="inline-flex items-center gap-1 rounded-md border border-white/20 bg-white/5 px-1.5 py-0.5 text-[10px] font-bold text-muted">
+                <EyeOffIcon className="h-3 w-3" />
+                Sensitive
+              </span>
+            )}
             {post.owned ? (
               <span className="rounded-md border border-ok/30 bg-ok/10 px-1.5 py-0.5 text-[10px] font-bold text-ok">
                 Unlocked
@@ -347,34 +351,13 @@ export default function PostDetailPage({
 
         {/* ── Media / paywall ─────────────────────────────────────────────── */}
         <div className="mt-4">
-          {showMedia && post.type === 'image' && (
-            <MediaImg
-              src={mediaSrc(post.mediaUrl)}
-              alt={post.caption || 'Post image'}
-              className="photo max-h-[75vh] w-full rounded-2xl"
+          {hideable && (
+            <PostMedia
+              post={post}
+              variant="detail"
+              ownerView={account?.id === post.creatorId}
+              onUnlock={() => setPayOpen(true)}
             />
-          )}
-          {showMedia && post.type === 'video' && (
-            <video
-              src={mediaSrc(post.mediaUrl)}
-              controls
-              playsInline
-              preload="metadata"
-              className="max-h-[75vh] w-full rounded-2xl bg-black object-contain"
-            />
-          )}
-          {hideable && !post.mediaUrl && locked && (
-            <div className="flex flex-col items-center gap-3 rounded-2xl bg-gradient-to-br from-accent/30 to-accent-2/20 px-6 py-10 text-center">
-              <LockIcon className="h-7 w-7 text-ink" />
-              <p className="text-base font-semibold text-ink">This post is locked</p>
-              <p className="max-w-xs text-sm leading-relaxed text-muted">
-                Unlock it for {formatKes(post.price)} — your access window is{' '}
-                {accessLabel(post.accessMinutes).replace(/ access$/, '')}.
-              </p>
-              <button type="button" className="btn btn-primary" onClick={() => setPayOpen(true)}>
-                Unlock for {formatKes(post.price)}
-              </button>
-            </div>
           )}
           {hideable && !post.mediaUrl && !locked && (
             <div className="rounded-2xl bg-white/5 px-4 py-8 text-center text-xs text-muted">

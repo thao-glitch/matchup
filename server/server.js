@@ -513,6 +513,20 @@ app.get('/api/posts/:id/media', readLimiter, async (req, res) => {
   }
 });
 
+/**
+ * GET /api/posts/:id/preview → the blurred, low-resolution teaser.
+ * Public by design: a locked card can show it before payment. The original
+ * media remains behind `/api/posts/:id/media` and its paywall.
+ */
+app.get('/api/posts/:id/preview', readLimiter, async (req, res) => {
+  try {
+    const user = await optionalUser(req);
+    await commerce.readPostPreview(user, Number(req.params.id), res);
+  } catch (err) {
+    sendAuthError(res, err);
+  }
+});
+
 /** POST /api/posts (Bearer) { caption, price, isAdult, type, mediaKey?, linkUrl? } */
 app.post('/api/posts', contentLimiter, async (req, res) => {
   try {

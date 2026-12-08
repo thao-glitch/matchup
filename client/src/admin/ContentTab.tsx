@@ -197,9 +197,10 @@ export default function ContentTab() {
                       <span className="block truncate" title={post.caption}>
                         {post.caption || <span className="text-muted">(no caption)</span>}
                       </span>
-                      {post.isAdult && (
-                        <span className="mt-1 inline-block">
-                          <Pill tone="danger">18+</Pill>
+                      {(post.isAdult || post.isSensitive) && (
+                        <span className="mt-1 flex flex-wrap gap-1">
+                          {post.isAdult && <Pill tone="danger">18+</Pill>}
+                          {post.isSensitive && <Pill tone="warn">Sensitive</Pill>}
                         </span>
                       )}
                     </td>

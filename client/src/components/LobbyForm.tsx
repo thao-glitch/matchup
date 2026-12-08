@@ -20,6 +20,7 @@ import { AlertIcon, GlobeIcon, SpinnerIcon } from './icons';
 import AdSlot from './AdSlot';
 import GoogleButton from './GoogleButton';
 import PaymentPanel from './PaymentPanel';
+import PeopleCollage from './PeopleCollage';
 import { LOBBY_FEATURES } from '../lib/callFeatures';
 import type { PublicConfig } from '../lib/config';
 
@@ -302,7 +303,11 @@ export default function LobbyForm({
   }
 
   return (
-    <div className="relative z-10 mx-auto flex min-h-full w-full max-w-3xl flex-col justify-center px-4 pb-10 pt-16 sm:py-10">
+    <div className="relative z-10 mx-auto flex min-h-full w-full max-w-3xl flex-col px-4 pb-10 pt-16 sm:py-10">
+      {/* `my-auto` centres the lobby when it fits, and behaves like a normal
+          top-aligned block when it does not — `justify-center` would push the
+          header above the viewport on short screens. */}
+      <div className="my-auto w-full">
       <header className="mb-7 text-center">
         <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium text-muted">
           <GlobeIcon className="h-4 w-4" />
@@ -671,6 +676,8 @@ export default function LobbyForm({
         )}
       </form>
 
+      <PeopleCollage />
+
       {/* ── What a call can do ──────────────────────────────────────────────
           The feature tour: six cards selling the in-call toolkit, placed
           after the form so the "Start matching" action stays as high on the
@@ -717,6 +724,7 @@ export default function LobbyForm({
           Terms
         </a>
       </p>
+      </div>
     </div>
   );
 }

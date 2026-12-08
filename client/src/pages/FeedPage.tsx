@@ -12,12 +12,12 @@ import type { PageProps } from '../shell/pageProps';
 import type { Post } from '../types/social';
 import { SocialError, formatKes, likePost, listPosts, timeAgo } from '../lib/social';
 import { Link, navigate } from '../lib/router';
-import { mediaSrc } from '../lib/mediaUrl';
-import MediaImg from '../components/MediaImg';
+import PostMedia from '../components/PostMedia';
 import Avatar from '../components/Avatar';
 import CreatorActions from '../components/CreatorActions';
 import {
   CommentIcon,
+  EyeOffIcon,
   GlobeIcon,
   HeartIcon,
   LockIcon,
@@ -374,6 +374,12 @@ function PostCard({ post, account, config, requireAuth, onLike, onComment }: Pos
               18+
             </span>
           )}
+          {post.isSensitive && (
+            <span className="inline-flex items-center gap-1 rounded-md border border-white/20 bg-white/5 px-1.5 py-0.5 text-[10px] font-bold text-muted">
+              <EyeOffIcon className="h-3 w-3" />
+              Sensitive
+            </span>
+          )}
           {locked && (
             <span className="inline-flex items-center gap-1 rounded-md border border-accent/30 bg-accent/10 px-1.5 py-0.5 text-[10px] font-bold text-accent">
               <LockIcon className="h-3 w-3" />
@@ -386,32 +392,11 @@ function PostCard({ post, account, config, requireAuth, onLike, onComment }: Pos
       {/* Media — the card's overflow-hidden does the rounding */}
       {hideMedia && (
         <div className="mt-3">
-          {post.mediaUrl && post.type === 'image' && (
-            <MediaImg
-              src={mediaSrc(post.mediaUrl)}
-              alt={post.caption || 'Post image'}
-              className="photo max-h-[70vh] w-full"
-            />
-          )}
-          {post.mediaUrl && post.type === 'video' && (
-            /* Controls stay clickable in the feed: without this the play
-               button's click would bubble into the card's navigation. */
-            <video
-              src={mediaSrc(post.mediaUrl)}
-              controls
-              playsInline
-              preload="metadata"
-              onClick={(event) => event.stopPropagation()}
-              className="max-h-[70vh] w-full bg-black object-contain"
-            />
-          )}
-          {!post.mediaUrl && locked && (
-            <div className="flex flex-col items-center justify-center gap-2 bg-gradient-to-br from-accent/30 to-accent-2/20 px-4 py-10 text-center">
-              <LockIcon className="h-6 w-6 text-ink" />
-              <p className="text-sm font-semibold text-ink">Unlock for {formatKes(post.price)}</p>
-              <p className="text-xs text-muted">Open the post to pay with M-PESA</p>
-            </div>
-          )}
+          <PostMedia
+            post={post}
+            variant="feed"
+            ownerView={account?.id === post.creatorId}
+          />
           {!post.mediaUrl && !locked && (
             <div className="flex items-center justify-center gap-2 bg-white/5 px-4 py-8 text-xs text-muted">
               Media unavailable

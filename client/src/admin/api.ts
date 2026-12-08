@@ -256,6 +256,7 @@ export interface AdminPost {
   price: number;
   currency: string;
   isAdult: boolean;
+  isSensitive?: boolean;
   status: 'active' | 'hidden' | 'removed';
   views: number;
   likes: number;

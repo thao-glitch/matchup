@@ -24,11 +24,12 @@ import {
 } from '../lib/social';
 import { Link, navigate } from '../lib/router';
 import { mediaSrc } from '../lib/mediaUrl';
-import MediaImg from '../components/MediaImg';
+import PostMedia from '../components/PostMedia';
 import Avatar from '../components/Avatar';
 import PaySheet from '../components/PaySheet';
 import {
   ArrowLeftIcon,
+  EyeOffIcon,
   HeartIcon,
   LockIcon,
   SpinnerIcon,
@@ -443,25 +444,15 @@ export default function CreatorPage({
                 className="card cursor-pointer overflow-hidden transition-colors hover:border-white/20"
                 onClick={() => navigate(`/post/${post.id}`)}
               >
-                {(post.type === 'image' || post.type === 'video') && post.mediaUrl ? (
-                  post.type === 'image' ? (
-                    <MediaImg
-                      src={mediaSrc(post.mediaUrl)}
-                      alt={post.caption || 'Post'}
-                      className="photo h-36 w-full"
-                    />
-                  ) : (
-                    <video
-                      src={mediaSrc(post.mediaUrl)}
-                      preload="metadata"
-                      muted
-                      playsInline
-                      className="h-36 w-full bg-black object-contain"
-                    />
-                  )
+                {post.type === 'image' || post.type === 'video' ? (
+                  <PostMedia
+                    post={post}
+                    variant="thumb"
+                    ownerView={account?.id === post.creatorId}
+                  />
                 ) : (
                   <div className="flex h-16 items-center justify-center gap-2 bg-white/5 text-[11px] uppercase tracking-wide text-muted">
-                    {post.type === 'text' ? 'Text' : post.type === 'link' ? 'Link' : 'Media'}
+                    {post.type === 'text' ? 'Text' : 'Link'}
                   </div>
                 )}
 
@@ -479,6 +470,12 @@ export default function CreatorPage({
                       <span className="inline-flex items-center gap-1 text-accent">
                         <LockIcon className="h-3.5 w-3.5" />
                         {post.owned ? 'Unlocked' : formatKes(post.price)}
+                      </span>
+                    )}
+                    {post.isSensitive && (
+                      <span className="inline-flex items-center gap-1">
+                        <EyeOffIcon className="h-3.5 w-3.5" />
+                        Sensitive
                       </span>
                     )}
                   </div>

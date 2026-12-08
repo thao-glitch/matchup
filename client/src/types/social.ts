@@ -32,10 +32,18 @@ export interface Post {
   circleId?: number | null;
   /** `/api/posts/<id>/media` when the viewer may see it, otherwise null. */
   mediaUrl: string | null;
+  /**
+   * The intentionally blurred teaser (`/api/posts/<id>/preview`). Present even
+   * when `mediaUrl` is null, so a locked card can look blurred instead of
+   * showing a flat placeholder.
+   */
+  previewUrl?: string | null;
   linkUrl: string | null;
   price: number;
   currency: string;
   isAdult: boolean;
+  /** Creator-marked sensitive media: blurred until the viewer reveals it. */
+  isSensitive?: boolean;
   status: 'active' | 'hidden' | 'removed';
   views: number;
   likes: number;

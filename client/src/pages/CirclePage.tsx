@@ -19,10 +19,9 @@ import {
   timeAgo,
 } from '../lib/social';
 import { createRoom } from '../lib/rooms';
-import { mediaSrc } from '../lib/mediaUrl';
 import Avatar from '../components/Avatar';
-import MediaImg from '../components/MediaImg';
-import { AlertIcon, ArrowLeftIcon, CheckIcon, PlusIcon, SpinnerIcon, UsersIcon, VideoIcon } from '../components/icons';
+import PostMedia from '../components/PostMedia';
+import { AlertIcon, ArrowLeftIcon, CheckIcon, EyeOffIcon, PlusIcon, SpinnerIcon, UsersIcon, VideoIcon } from '../components/icons';
 
 export default function CirclePage({ account, config, params, requireAuth }: PageProps) {
   const id = Number(params.id);
@@ -272,21 +271,22 @@ export default function CirclePage({ account, config, params, requireAuth }: Pag
                   <span className="text-[11px] text-muted">{timeAgo(post.createdAt)}</span>
                 </div>
                 <p className="line-clamp-3 px-4 py-2 text-sm leading-relaxed text-ink">{post.caption}</p>
-                {post.mediaUrl && post.type === 'image' && (
-                  <MediaImg src={mediaSrc(post.mediaUrl)} alt="" className="max-h-72 w-full object-cover" />
-                )}
-                {post.mediaUrl && post.type === 'video' && (
-                  <video
-                    src={mediaSrc(post.mediaUrl)}
-                    controls
-                    playsInline
-                    preload="metadata"
-                    className="max-h-72 w-full bg-black"
+                {(post.type === 'image' || post.type === 'video') && (
+                  <PostMedia
+                    post={post}
+                    variant="circle"
+                    ownerView={account?.id === post.creatorId}
                   />
                 )}
                 <div className="flex items-center gap-3 px-4 py-2.5 text-[11px] text-muted">
                   <span>{post.likes} likes</span>
                   <span>{post.comments} comments</span>
+                  {post.isSensitive && (
+                    <span className="inline-flex items-center gap-1">
+                      <EyeOffIcon className="h-3.5 w-3.5" />
+                      Sensitive
+                    </span>
+                  )}
                   <span className="ml-auto rounded-full bg-ok/15 px-2 py-0.5 font-semibold text-ok">Members</span>
                 </div>
               </Link>

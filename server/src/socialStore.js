@@ -50,6 +50,7 @@ function mapPost(row) {
     type: row.type,
     caption: row.caption || '',
     mediaKey: row.media_key || null,
+    previewKey: row.preview_key || null,
     linkUrl: row.link_url || null,
     /** Non-null: a circle-only post. Never returned by the public feed. */
     circleId: row.circle_id == null ? null : Number(row.circle_id),
@@ -58,6 +59,7 @@ function mapPost(row) {
     /** Paid access window in minutes; null means pre-timed-access forever. */
     accessMinutes: row.access_minutes == null ? null : Number(row.access_minutes),
     isAdult: Boolean(row.is_adult),
+    isSensitive: Boolean(row.is_sensitive),
     status: row.status,
     views: Number(row.views) || 0,
     likes: Number(row.likes_n) || 0,
@@ -190,28 +192,32 @@ async function insertPost({
   type = 'text',
   caption = '',
   mediaKey = null,
+  previewKey = null,
   linkUrl = null,
   price = 0,
   currency = 'KES',
   isAdult = false,
+  isSensitive = false,
   accessMinutes = null,
   circleId = null,
 }) {
   const res = await query(
     `INSERT INTO posts
-       (account_id, username, type, caption, media_key, link_url, price, currency, is_adult,
-        access_minutes, circle_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (account_id, username, type, caption, media_key, preview_key, link_url, price, currency,
+        is_adult, is_sensitive, access_minutes, circle_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       accountId,
       username,
       type,
       String(caption).slice(0, 2000),
       mediaKey,
+      previewKey,
       linkUrl,
       Math.max(0, num(price)),
       currency,
       isAdult ? 1 : 0,
+      isSensitive ? 1 : 0,
       // Paid posts are always timed (1–1440 min); free posts carry a null window.
       accessMinutes == null
         ? null
@@ -372,6 +378,9 @@ async function decorateForViewer(posts, accountId, adultOk = false) {
   const defaultOffer = { enabled: false, price: 0, currency: 'KES', periodDays: 30 };
   const annotateCreator = (p, extra) => ({
     ...p,
+    // The preview is intentionally low-resolution and blurred, so it is safe
+    // to send to everyone — including a viewer who has not paid yet.
+    previewUrl: p.previewKey ? `/api/posts/${p.id}/preview` : null,
     creatorFollowing: followingSet.has(Number(p.creatorId)),
     creatorSubscribed: Boolean(extra.creatorSubscribed),
     creatorSubscription: offerMap.get(Number(p.creatorId)) || defaultOffer,

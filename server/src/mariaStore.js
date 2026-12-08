@@ -278,10 +278,12 @@ const SCHEMA_POSTS = `
     type         VARCHAR(10)      NOT NULL DEFAULT 'text',
     caption      TEXT             NOT NULL,
     media_key    VARCHAR(80)      NULL DEFAULT NULL,
+    preview_key  VARCHAR(80)      NULL DEFAULT NULL,
     link_url     VARCHAR(500)     NULL DEFAULT NULL,
     price        DECIMAL(10,2)    NOT NULL DEFAULT 0,
     currency     CHAR(3)          NOT NULL DEFAULT 'KES',
     is_adult     TINYINT(1)       NOT NULL DEFAULT 0,
+    is_sensitive TINYINT(1)       NOT NULL DEFAULT 0,
     status       VARCHAR(12)      NOT NULL DEFAULT 'active',
     views        INT UNSIGNED     NOT NULL DEFAULT 0,
     likes_n      INT UNSIGNED     NOT NULL DEFAULT 0,
@@ -876,6 +878,11 @@ const POST_COLUMNS = [
   // Non-null means the post lives inside a friend circle and never appears in
   // the public feed.
   ['circle_id', 'INT UNSIGNED NULL DEFAULT NULL'],
+  // A deliberately blurred, low-resolution preview. Publicly readable so a
+  // locked card can show a blurred hint instead of a blue placeholder.
+  ['preview_key', 'VARCHAR(80) NULL DEFAULT NULL'],
+  // Creator-marked sensitive media: blurred until the viewer taps to reveal.
+  ['is_sensitive', 'TINYINT(1) NOT NULL DEFAULT 0'],
 ];
 const ensurePostColumns = () => ensureColumns('posts', POST_COLUMNS);
 const ROOM_COLUMNS = [

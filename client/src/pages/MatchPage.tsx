@@ -13,7 +13,7 @@ import { ArrowLeftIcon } from '../components/icons';
 
 export default function MatchPage() {
   return (
-    <div className="fixed inset-0 z-40 overflow-hidden bg-surface">
+    <div className="fixed inset-0 z-40 overflow-y-auto overscroll-contain bg-surface">
       <App />
       {/* The lobby's own header sits top-centre, so the exit lives top-left and
           never covers a control the call itself needs. */}
