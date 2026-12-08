@@ -257,6 +257,9 @@ export interface AdminPost {
   currency: string;
   isAdult: boolean;
   isSensitive?: boolean;
+  /** The blurred teaser, if one has been generated yet. */
+  previewKey?: string | null;
+  previewUrl?: string | null;
   status: 'active' | 'hidden' | 'removed';
   views: number;
   likes: number;
@@ -785,7 +788,7 @@ export function getRoomDetail(id: number): Promise<AdminRoomDetail> {
  * one), so the inspector pulls the file as a blob and hands back an object
  * URL — the paywall is bypassed for the owner, never for anyone else.
  */
-export async function fetchAdminPostMedia(id: number): Promise<string> {
+export async function fetchAdminPostMedia(id: number): Promise<Blob> {
   const token = getToken();
   const res = await fetch(`${BASE}/posts/${id}/media`, {
     headers: token ? { authorization: `Bearer ${token}` } : undefined,
@@ -794,8 +797,35 @@ export async function fetchAdminPostMedia(id: number): Promise<string> {
   if (!res.ok) {
     throw new ApiError(String(res.status), `Could not load this media (HTTP ${res.status}).`);
   }
-  const blob = await res.blob();
-  return URL.createObjectURL(blob);
+  return res.blob();
+}
+
+/**
+ * Attach a blurred teaser generated in the dashboard to one post.
+ *
+ * Raw image bytes, admin token: the server only writes `posts.preview_key`,
+ * so regenerating a teaser can never alter the post's caption, price, owner
+ * or access window.
+ */
+export async function attachAdminPostPreview(
+  id: number,
+  preview: Blob,
+): Promise<{ previewKey: string; previewUrl: string }> {
+  const token = getToken();
+  const res = await fetch(`${BASE}/posts/${id}/preview`, {
+    method: 'POST',
+    headers: {
+      accept: 'application/json',
+      'content-type': preview.type || 'image/jpeg',
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+    },
+    body: preview,
+    cache: 'no-store',
+  });
+  if (!res.ok) {
+    throw new ApiError(String(res.status), `Could not save the preview (HTTP ${res.status}).`);
+  }
+  return res.json();
 }
 
 /** Check the Daraja setup, optionally firing a real KES 1 prompt at `phone`.

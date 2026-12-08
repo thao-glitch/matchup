@@ -699,6 +699,34 @@ app.post(
 );
 
 /**
+ * POST /api/posts/:id/preview (Bearer) raw image bytes → { previewKey, previewUrl }.
+ *
+ * The creator-side upgrade for posts published before blurred teasers
+ * existed: the browser generates the teaser from the owner's own media and
+ * sends it here. Only `preview_key` changes on the post.
+ */
+app.post(
+  '/api/posts/:id/preview',
+  contentLimiter,
+  express.raw({ type: () => true, limit: '4mb' }),
+  async (req, res) => {
+    try {
+      const user = await requireUser(req, res);
+      if (!user) return undefined;
+      res.status(201).json(
+        await commerce.attachPostPreview(user, Number(req.params.id), {
+          buffer: req.body,
+          contentType: req.headers['content-type'],
+        }),
+      );
+    } catch (err) {
+      sendAuthError(res, err);
+    }
+    return undefined;
+  },
+);
+
+/**
  * POST /api/media/direct (Bearer) → a short-lived Blob client token.
  *
  * Vercel Functions cap request bodies at a few megabytes, so a 32 MB video
@@ -1377,6 +1405,22 @@ app.get('/api/admin/posts/:id', adminLimiter, adminRoute(async (identity, req, r
 app.get('/api/admin/posts/:id/media', adminLimiter, adminRoute(async (identity, req, res) => {
   return admin.readPostMedia(identity, Number(req.params.id), res);
 }));
+
+/**
+ * POST /api/admin/posts/:id/preview → regenerate the blurred teaser.
+ * Raw image bytes from the dashboard; writes only `posts.preview_key`.
+ */
+app.post(
+  '/api/admin/posts/:id/preview',
+  adminLimiter,
+  express.raw({ type: () => true, limit: '4mb' }),
+  adminRoute(async (identity, req) => {
+    return admin.attachPostPreview(identity, Number(req.params.id), {
+      buffer: req.body,
+      contentType: req.headers['content-type'],
+    });
+  }),
+);
 
 /**
  * GET /api/admin/accounts/:id → everything happening in one user's account:

@@ -443,6 +443,20 @@ async function updatePostStatus(id, status) {
   return getPost(id);
 }
 
+/**
+ * Attach (or clear) the blurred teaser for one post.
+ *
+ * Deliberately a single-column UPDATE: upgrading an older post must never
+ * rewrite its caption, price, owner, access window or circle.
+ */
+async function setPostPreview(id, previewKey) {
+  await query('UPDATE posts SET preview_key = ? WHERE id = ?', [
+    previewKey || null,
+    Number(id),
+  ]);
+  return getPost(id);
+}
+
 async function deletePost(id) {
   const res = await query('DELETE FROM posts WHERE id = ?', [Number(id)]);
   return Number(res.affectedRows) > 0;
@@ -1796,6 +1810,7 @@ module.exports = {
   listPosts,
   decorateForViewer,
   updatePostStatus,
+  setPostPreview,
   deletePost,
   countView,
   likePost,

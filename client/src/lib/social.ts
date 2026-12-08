@@ -167,6 +167,50 @@ export function addComment(id: number, body: string): Promise<{ comment: Comment
  * Upload media bytes (image or short video) and get back the `mediaKey` to
  * put on a post. Raw body on purpose — the file never becomes base64 JSON.
  */
+/**
+ * Attach a blurred teaser to one of your own older posts.
+ *
+ * Raw image bytes instead of the usual JSON: the teaser is generated in the
+ * browser and is the only thing this call may change about the post.
+ */
+export async function attachPostPreview(
+  postId: number,
+  preview: Blob,
+): Promise<{ previewKey: string; previewUrl: string }> {
+  let res: Response;
+  try {
+    res = await fetch(`${BASE}/posts/${postId}/preview`, {
+      method: 'POST',
+      headers: {
+        accept: 'application/json',
+        'content-type': preview.type || 'image/jpeg',
+        ...(getToken() ? { authorization: `Bearer ${getToken()}` } : {}),
+      },
+      body: preview,
+      cache: 'no-store',
+    });
+  } catch {
+    throw new SocialError('Could not reach the server — check your connection.', 'network');
+  }
+  const text = await res.text();
+  let data: { error?: { code?: string; message?: string } } & Record<string, unknown> = {};
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      /* non-JSON body */
+    }
+  }
+  if (!res.ok) {
+    throw new SocialError(
+      data?.error?.message ?? `Request failed (${res.status}).`,
+      data?.error?.code ?? 'http',
+      res.status,
+    );
+  }
+  return data as { previewKey: string; previewUrl: string };
+}
+
 export async function uploadMedia(
   file: File,
   options: { directUpload?: boolean } = {},

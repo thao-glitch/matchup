@@ -19,6 +19,7 @@
  */
 import { useEffect, useState, type ReactNode } from 'react';
 import {
+  attachAdminPostPreview,
   fetchAdminPostMedia,
   formatDateTime,
   formatKes,
@@ -30,6 +31,8 @@ import {
   timeAgo,
 } from './api';
 import { accessLabel } from '../lib/duration';
+import { makeBlurredPreview } from '../lib/preview';
+import { EyeOffIcon, SpinnerIcon } from '../components/icons';
 import { ErrorBanner, Modal, Pill } from './ui';
 
 // ── Shared bits ─────────────────────────────────────────────────────────────
@@ -473,8 +476,20 @@ export function PostInspectorModal({
 }) {
   const { data, error, loading } = useFetch(() => getPostDetail(postId));
   const [mediaUrl, setMediaUrl] = useState<string | null>(null);
+  const [mediaBlob, setMediaBlob] = useState<Blob | null>(null);
   const [mediaError, setMediaError] = useState<string | null>(null);
   const [mediaBusy, setMediaBusy] = useState(false);
+  const [previewBusy, setPreviewBusy] = useState(false);
+  const [previewNote, setPreviewNote] = useState<string | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [previewUrlLocal, setPreviewUrlLocal] = useState<string | null>(null);
+
+  // The locally generated teaser is only a confirmation thumbnail.
+  useEffect(() => {
+    return () => {
+      if (previewUrlLocal) URL.revokeObjectURL(previewUrlLocal);
+    };
+  }, [previewUrlLocal]);
 
   // Blob URLs must be revoked — a paid or 18+ file must not linger in memory.
   useEffect(() => {
@@ -495,8 +510,11 @@ export function PostInspectorModal({
     setMediaBusy(true);
     setMediaError(null);
     fetchAdminPostMedia(post.id)
-      .then((url) => {
-        if (!dead) setMediaUrl(url);
+      .then((blob) => {
+        if (!dead) {
+          setMediaBlob(blob);
+          setMediaUrl(URL.createObjectURL(blob));
+        }
       })
       .catch((err) => {
         if (!dead) setMediaError(errorMessage(err));
@@ -508,6 +526,34 @@ export function PostInspectorModal({
       dead = true;
     };
   }, [post?.mediaUrl, post?.id]);
+
+  /**
+   * Back-office teaser upgrade: decode the media in the dashboard, blur it
+   * and send only that image to the admin preview endpoint. Older posts get
+   * the same blurred locked card as new ones, without their creator needing
+   * to come back.
+   */
+  async function generatePreview() {
+    if (!post) return;
+    setPreviewBusy(true);
+    setPreviewError(null);
+    setPreviewNote(null);
+    try {
+      const source = mediaBlob ?? (await fetchAdminPostMedia(post.id));
+      const teaser = await makeBlurredPreview(source);
+      if (!teaser) {
+        setPreviewError('This file could not be decoded in the browser.');
+        return;
+      }
+      await attachAdminPostPreview(post.id, teaser);
+      setPreviewUrlLocal(URL.createObjectURL(teaser));
+      setPreviewNote(post.previewUrl ? 'Blurred preview replaced.' : 'Blurred preview attached.');
+    } catch (err) {
+      setPreviewError(errorMessage(err));
+    } finally {
+      setPreviewBusy(false);
+    }
+  }
 
   return (
     <Modal
@@ -571,6 +617,33 @@ export function PostInspectorModal({
               ) : null}
             </div>
           ) : null}
+
+          {post.mediaUrl && (post.type === 'image' || post.type === 'video') && (
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                className="btn btn-ghost px-3 py-1.5 text-xs"
+                disabled={previewBusy}
+                onClick={() => void generatePreview()}
+              >
+                {previewBusy ? (
+                  <SpinnerIcon className="h-3.5 w-3.5" />
+                ) : (
+                  <EyeOffIcon className="h-3.5 w-3.5" />
+                )}
+                {post.previewUrl ? 'Regenerate blurred preview' : 'Generate blurred preview'}
+              </button>
+              {previewUrlLocal && (
+                <img
+                  src={previewUrlLocal}
+                  alt="Generated blurred preview"
+                  className="h-10 w-16 rounded-md border border-white/10 object-cover"
+                />
+              )}
+              {previewNote && <span className="text-xs text-ok">{previewNote}</span>}
+              {previewError && <span className="text-xs text-danger">{previewError}</span>}
+            </div>
+          )}
 
           <Section title={`Purchases (${purchases.length})`}>
             <Table

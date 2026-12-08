@@ -68,7 +68,7 @@ function blurToCanvas(
   return out;
 }
 
-function loadImage(file: File): Promise<HTMLImageElement> {
+function loadImage(file: Blob): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file);
     const image = new Image();
@@ -84,7 +84,7 @@ function loadImage(file: File): Promise<HTMLImageElement> {
   });
 }
 
-function loadVideoFrame(file: File): Promise<HTMLVideoElement> {
+function loadVideoFrame(file: Blob): Promise<HTMLVideoElement> {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file);
     const video = document.createElement('video');
@@ -117,19 +117,43 @@ function loadVideoFrame(file: File): Promise<HTMLVideoElement> {
  * file. Callers treat null as "publish without a preview" rather than failing
  * the whole post.
  */
-export async function makeBlurredPreview(file: File): Promise<File | null> {
+export async function makeBlurredPreview(source: Blob): Promise<File | null> {
   try {
-    if (file.type.startsWith('image/')) {
-      const image = await loadImage(file);
+    if (source.type.startsWith('image/')) {
+      const image = await loadImage(source);
       const canvas = blurToCanvas(image, image.naturalWidth, image.naturalHeight);
       return canvas ? canvasToFile(canvas) : null;
     }
-    if (file.type.startsWith('video/')) {
-      const video = await loadVideoFrame(file);
+    if (source.type.startsWith('video/')) {
+      const video = await loadVideoFrame(source);
       const canvas = blurToCanvas(video, video.videoWidth, video.videoHeight);
       return canvas ? canvasToFile(canvas) : null;
     }
     return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Upgrade path for posts published before teasers existed: fetch the media
+ * the owner is already allowed to read, then blur it. Returns null (never
+ * throws) when the fetch or decode fails, so a silent upgrade can be dropped
+ * without disturbing the page.
+ *
+ * `maxBytes` guards phones against downloading a huge original just to
+ * produce a 50 KB teaser; oversized media simply keeps the placeholder.
+ */
+export async function previewFromMediaUrl(
+  mediaUrl: string,
+  maxBytes = 32 * 1024 * 1024,
+): Promise<File | null> {
+  try {
+    const res = await fetch(mediaUrl, { cache: 'no-store' });
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    if (!blob.size || blob.size > maxBytes) return null;
+    return await makeBlurredPreview(blob);
   } catch {
     return null;
   }

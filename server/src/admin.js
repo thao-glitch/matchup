@@ -966,6 +966,7 @@ async function postDetail(admin, id) {
     post: {
       ...post,
       mediaUrl: post.mediaKey ? `/api/admin/posts/${post.id}/media` : null,
+      previewUrl: post.previewKey ? `/api/posts/${post.id}/preview` : null,
     },
     comments: comments.map((row) => ({
       id: Number(row.id),
@@ -1007,6 +1008,27 @@ async function readPostMedia(admin, id, res) {
     });
   }
   return commerce.sendMedia(res, stored.data, stored.type, 'private, max-age=60');
+}
+
+/**
+ * Attach a freshly generated blurred teaser to any post.
+ *
+ * The dashboard is the back-office upgrade path: older posts have no teaser
+ * and their owner may never come back to generate one, so the admin can do it
+ * from the inspector. Only `preview_key` is written; every other column of the
+ * post stays exactly as its creator left it.
+ */
+async function attachPostPreview(admin, id, { buffer, contentType }) {
+  requireDb();
+  const post = await socialStore.getPost(Number(id), { withCountry: false });
+  if (!post || post.status === 'removed') {
+    throw new AuthError('not-found', 'That post no longer exists.', 404);
+  }
+  const result = await commerce.storePostPreview(post, { buffer, contentType });
+  audit(admin, 'post.preview', `#${post.id} @${post.creatorName}`, {
+    replaced: Boolean(post.previewKey),
+  });
+  return { ...result, post: { ...post, ...result } };
 }
 
 /** One room in full: the row, who is inside right now, and who paid to get in. */
@@ -1184,6 +1206,7 @@ module.exports = {
   accountDetail,
   postDetail,
   readPostMedia,
+  attachPostPreview,
   roomDetail,
   listCharges,
   reviewCharge,

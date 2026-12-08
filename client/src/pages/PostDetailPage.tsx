@@ -16,6 +16,7 @@ import type { Comment, Post } from '../types/social';
 import {
   SocialError,
   addComment,
+  attachPostPreview,
   deletePost,
   formatKes,
   getPost,
@@ -23,6 +24,7 @@ import {
   listComments,
   timeAgo,
 } from '../lib/social';
+import { previewFromMediaUrl } from '../lib/preview';
 import { Link, navigate } from '../lib/router';
 import PostMedia from '../components/PostMedia';
 import Avatar from '../components/Avatar';
@@ -110,6 +112,45 @@ export default function PostDetailPage({
       dead = true;
     };
   }, [id, nonce]);
+
+  /**
+   * Silent teaser upgrade for the owner's older posts.
+   *
+   * Posts published before blurred previews have none, and only the owner can
+   * read the original. When the owner opens such a post we generate the teaser
+   * in the browser and attach it. Best effort by design: a failure leaves the
+   * existing placeholder and never surfaces an error. `upgradeTried` stops a
+   * refetch or re-render from downloading the same media twice.
+   */
+  const upgradeTried = useRef<number | null>(null);
+  useEffect(() => {
+    const target = post;
+    if (!target || !account || account.id !== target.creatorId) return;
+    if (target.previewUrl || !target.mediaUrl) return;
+    if (target.type !== 'image' && target.type !== 'video') return;
+    if (upgradeTried.current === target.id) return;
+    upgradeTried.current = target.id;
+    let dead = false;
+    void (async () => {
+      const teaser = await previewFromMediaUrl(target.mediaUrl!);
+      if (!teaser || dead) return;
+      try {
+        const { previewUrl } = await attachPostPreview(target.id, teaser);
+        if (dead) return;
+        setPost((current) =>
+          current && current.id === target.id ? { ...current, previewUrl } : current,
+        );
+      } catch {
+        /* the placeholder is still a valid locked card */
+      }
+    })();
+    return () => {
+      dead = true;
+    };
+    // Keyed by identity: likes or comment counts update `post` in place and
+    // must not cancel an upgrade that is already downloading.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [post?.id, account?.id]);
 
   useEffect(() => {
     if (!Number.isFinite(id) || id <= 0) return;
