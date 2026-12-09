@@ -1,0 +1,62 @@
+{
+  "name": "matchup-desktop",
+  "productName": "Matchup",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Matchup — 1v1 video chat, creators and live rooms, in a native desktop window.",
+  "main": "main.js",
+  "homepage": "https://matchup-mu.vercel.app",
+  "author": {
+    "name": "Matchup",
+    "email": "hello@matchup.app"
+  },
+  "license": "UNLICENSED",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --publish never",
+    "dist:linux": "electron-builder --linux --publish never",
+    "dist:win": "electron-builder --win --publish never"
+  },
+  "devDependencies": {
+    "electron": "^38.0.0",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "com.matchup.desktop",
+    "productName": "Matchup",
+    "artifactName": "Matchup-${version}-${os}-${arch}.${ext}",
+    "files": [
+      "main.js",
+      "build/icon.png",
+      "package.json"
+    ],
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "linux": {
+      "target": ["AppImage", "deb"],
+      "category": "Network;Chat;Video",
+      "icon": "build/icon.png"
+    },
+    "win": {
+      "target": ["nsis", "portable"],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "artifactName": "Matchup-${version}-windows-setup.${ext}"
+    },
+    "portable": {
+      "artifactName": "Matchup-${version}-windows-portable.${ext}"
+    },
+    "mac": {
+      "target": ["dmg"],
+      "category": "public.app-category.social-networking",
+      "icon": "build/icon.png"
+    }
+  }
+}

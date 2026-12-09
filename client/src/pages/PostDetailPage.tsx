@@ -30,6 +30,7 @@ import PostMedia from '../components/PostMedia';
 import Avatar from '../components/Avatar';
 import PaySheet from '../components/PaySheet';
 import CreatorActions from '../components/CreatorActions';
+import InviteSheet from '../components/InviteSheet';
 import {
   AlertIcon,
   ArrowLeftIcon,
@@ -37,6 +38,7 @@ import {
   EyeOffIcon,
   HeartIcon,
   LockIcon,
+  ShareIcon,
   SpinnerIcon,
   flagFromCountry,
 } from '../components/icons';
@@ -75,6 +77,7 @@ export default function PostDetailPage({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
+  const [inviteOpen, setInviteOpen] = useState(false);
 
   const load = () => setNonce((n) => n + 1);
   /** The newest row we successfully rendered — a fallback during refetches. */
@@ -444,6 +447,14 @@ export default function PostDetailPage({
           <span className="px-2 py-1.5 tabular-nums">
             {post.purchases} purchase{post.purchases === 1 ? '' : 's'}
           </span>
+          <button
+            type="button"
+            className="ml-auto flex items-center gap-1.5 rounded-lg px-2 py-1.5 transition-colors hover:bg-white/5 hover:text-ink"
+            onClick={() => setInviteOpen(true)}
+          >
+            <ShareIcon className="h-4.5 w-4.5" />
+            Invite
+          </button>
         </div>
 
         {/* ── Owner controls ──────────────────────────────────────────────── */}
@@ -576,6 +587,17 @@ export default function PostDetailPage({
           onClose={() => setPayOpen(false)}
         />
       )}
+
+      <InviteSheet
+        open={inviteOpen}
+        onClose={() => setInviteOpen(false)}
+        account={account}
+        target={{
+          heading: `@${post.creatorName}'s post`,
+          label: `@${post.creatorName}'s post on Matchup`,
+          path: `/post/${post.id}`,
+        }}
+      />
     </div>
   );
 }

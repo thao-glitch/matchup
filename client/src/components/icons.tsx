@@ -190,6 +190,40 @@ export const CommentIcon = (p: P) => (
   </svg>
 );
 
+/** The universal share glyph: a node connected to two others. */
+export const ShareIcon = (p: P) => (
+  <svg {...base} {...p}>
+    <circle cx="18" cy="5" r="2.6" />
+    <circle cx="6" cy="12" r="2.6" />
+    <circle cx="18" cy="19" r="2.6" />
+    <path d="m8.3 10.8 7.4-4.3m-7.4 6.7 7.4 4.3" />
+  </svg>
+);
+
+/** Two overlapping sheets — "copy this link". */
+export const CopyIcon = (p: P) => (
+  <svg {...base} {...p}>
+    <rect x="9" y="9" width="11" height="11" rx="2" />
+    <path d="M15 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3" />
+  </svg>
+);
+
+/** A chain link — the invite link itself. */
+export const LinkIcon = (p: P) => (
+  <svg {...base} {...p}>
+    <path d="M10.5 13.5a4 4 0 0 0 5.7 0l2.3-2.3a4 4 0 0 0-5.7-5.7L11.6 6.7" />
+    <path d="M13.5 10.5a4 4 0 0 0-5.7 0l-2.3 2.3a4 4 0 0 0 5.7 5.7l1.2-1.2" />
+  </svg>
+);
+
+/** Arrow into a tray — install / download. */
+export const DownloadIcon = (p: P) => (
+  <svg {...base} {...p}>
+    <path d="M12 3v12m-4.5-4.5L12 15l4.5-4.5" />
+    <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+  </svg>
+);
+
 /** Monitor with an upward arrow — "share this screen". */
 export const ScreenShareIcon = (p: P) => (
   <svg {...base} {...p}>

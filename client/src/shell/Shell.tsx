@@ -26,6 +26,8 @@ import { Link, matchRoute, navigate, useRoute } from '../lib/router';
 import type { AccountUser } from '../types';
 import AuthDialog from '../components/AuthDialog';
 import Avatar from '../components/Avatar';
+import InviteSheet, { type InviteTarget } from '../components/InviteSheet';
+import { clearInviteParam, hasJoinIntent, readInviter } from '../lib/invite';
 import {
   AlertIcon,
   CamIcon,
@@ -34,6 +36,7 @@ import {
   HomeIcon,
   PlusIcon,
   SettingsIcon,
+  ShareIcon,
   UserIcon,
   UsersIcon,
   VideoIcon,
@@ -53,6 +56,7 @@ import CirclesPage from '../pages/CirclesPage';
 import CirclePage from '../pages/CirclePage';
 import BookingsPage from '../pages/BookingsPage';
 import SettingsPage from '../pages/SettingsPage';
+import DownloadPage from '../pages/DownloadPage';
 import MatchPage from '../pages/MatchPage';
 
 /** localStorage key: this device has been told the section is adults only. */
@@ -78,6 +82,23 @@ const TABS: Tab[] = [
 /** Routes where the tab bar would sit on top of a live call. */
 const FULL_BLEED = ['/match'];
 
+/** What the header's Invite button should offer on the current page. */
+function inviteTarget(path: string): InviteTarget | null {
+  if (matchRoute(path, '/creator/:id')) {
+    return { heading: 'This creator', label: "this creator's page on Matchup", path };
+  }
+  if (matchRoute(path, '/post/:id')) {
+    return { heading: 'This post', label: 'this post on Matchup', path };
+  }
+  if (matchRoute(path, '/circle/:id')) {
+    return { heading: 'This circle', label: 'this circle on Matchup', path };
+  }
+  if (matchRoute(path, '/room/:slug')) {
+    return { heading: 'This room', label: 'this room on Matchup', path };
+  }
+  return null;
+}
+
 function readAdultAck(): boolean {
   try {
     return localStorage.getItem(ADULT_ACK_KEY) === '1';
@@ -92,14 +113,26 @@ export default function Shell() {
   const [config, setConfig] = useState<PublicConfig>(DEFAULT_CONFIG);
   /** Non-null = the sign-in card is open, with the reason that opened it. */
   const [authPrompt, setAuthPrompt] = useState<string | null>(null);
+  /** Invite links open on "create account"; everything else opens on "sign in". */
+  const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signin');
   const [adultAck, setAdultAck] = useState(readAdultAck);
+  const [inviteOpen, setInviteOpen] = useState(false);
+  /** The username on an incoming invite link, kept until it is dismissed. */
+  const [inviter, setInviter] = useState<string | null>(() => readInviter());
+  /** True while the landing URL asks for account creation (`?join=1`). */
+  const [joinIntent, setJoinIntent] = useState(() => hasJoinIntent());
+  const [authChecked, setAuthChecked] = useState(false);
 
   // Silent re-login: a returning visitor lands already signed in.
   useEffect(() => {
     let cancelled = false;
-    void loadAccount().then((user) => {
-      if (!cancelled && user) setAccount(user);
-    });
+    void loadAccount()
+      .then((user) => {
+        if (!cancelled && user) setAccount(user);
+      })
+      .finally(() => {
+        if (!cancelled) setAuthChecked(true);
+      });
     return () => {
       cancelled = true;
     };
@@ -120,9 +153,36 @@ export default function Shell() {
 
   const requireAuth = useCallback((context?: string) => {
     if (account) return true;
+    setAuthMode('signin');
     setAuthPrompt(context ?? 'Sign in to continue.');
     return false;
   }, [account]);
+
+  const openSignup = useCallback((message: string) => {
+    setAuthMode('signup');
+    setAuthPrompt(message);
+  }, []);
+
+  const dismissInvite = useCallback(() => {
+    setInviter(null);
+    setJoinIntent(false);
+    clearInviteParam();
+  }, []);
+
+  // An invite link that lands on the app opens account creation — once the
+  // silent session check says the visitor is actually signed out. Content
+  // links (a creator page, a post) keep their own destination and only show
+  // the slim invitation banner above.
+  useEffect(() => {
+    if (!authChecked || account || path !== '/' || (!inviter && !joinIntent)) return;
+    openSignup(
+      inviter
+        ? `@${inviter} invited you to Matchup — create your free account to join them.`
+        : 'Create your free Matchup account to start meeting people.',
+    );
+    setJoinIntent(false);
+    clearInviteParam();
+  }, [authChecked, account, inviter, joinIntent, path, openSignup]);
 
   const acknowledgeAdult = useCallback(() => {
     try {
@@ -182,6 +242,8 @@ export default function Shell() {
     content = <ProfilePage {...pageProps} />;
   } else if (path === '/settings') {
     content = <SettingsPage {...pageProps} />;
+  } else if (path === '/download') {
+    content = <DownloadPage />;
   } else if (path === '/match') {
     content = <MatchPage />;
   } else if (path === '/') {
@@ -229,6 +291,14 @@ export default function Shell() {
               >
                 <PlusIcon className="h-4.5 w-4.5" />
               </Link>
+              <button
+                type="button"
+                className="hidden rounded-lg p-2 text-muted transition-colors hover:bg-white/5 hover:text-ink sm:inline-flex"
+                aria-label="Invite people"
+                onClick={() => setInviteOpen(true)}
+              >
+                <ShareIcon className="h-4.5 w-4.5" />
+              </button>
               <Link
                 to="/settings"
                 className="rounded-lg p-2 text-muted transition-colors hover:bg-white/5 hover:text-ink"
@@ -255,7 +325,10 @@ export default function Shell() {
                 <button
                   type="button"
                   className="btn btn-primary px-2.5 py-1.5 text-xs sm:px-3"
-                  onClick={() => setAuthPrompt('Sign in to post, pay and call.')}
+                  onClick={() => {
+                    setAuthMode('signin');
+                    setAuthPrompt('Sign in to post, pay and call.');
+                  }}
                 >
                   Sign in
                 </button>
@@ -270,6 +343,32 @@ export default function Shell() {
           fullBleed ? '' : 'mx-auto w-full max-w-5xl px-3 pb-[calc(6rem+env(safe-area-inset-bottom))] pt-5 sm:px-6'
         }`}
       >
+        {!fullBleed && authChecked && inviter && !account && (
+          <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-accent/25 bg-accent/10 px-3 py-2 text-xs text-ink">
+            <span className="min-w-0 flex-1 leading-relaxed">
+              <strong className="font-semibold">@{inviter}</strong> invited you to Matchup.
+            </span>
+            <button
+              type="button"
+              className="btn btn-primary px-2.5 py-1.5 text-[11px]"
+              onClick={() =>
+                openSignup(
+                  `@${inviter} invited you to Matchup — create your free account to join them.`,
+                )
+              }
+            >
+              Create account
+            </button>
+            <button
+              type="button"
+              className="rounded-lg px-1.5 py-1 text-base leading-none text-muted transition-colors hover:text-ink"
+              aria-label="Dismiss invitation"
+              onClick={dismissInvite}
+            >
+              ×
+            </button>
+          </div>
+        )}
         {content}
       </main>
 
@@ -325,14 +424,25 @@ export default function Shell() {
         <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
           <AuthDialog
             context={authPrompt}
+            initialMode={authMode}
             onSignedIn={(user) => {
               applyAccount(user);
               setAuthPrompt(null);
+              setInviter(null);
+              setJoinIntent(false);
+              clearInviteParam();
             }}
             onDismiss={() => setAuthPrompt(null)}
           />
         </div>
       )}
+
+      <InviteSheet
+        open={inviteOpen}
+        onClose={() => setInviteOpen(false)}
+        account={account}
+        target={inviteTarget(path)}
+      />
 
       {maintenance && (
         <div className="fixed inset-x-0 top-0 z-50 flex items-center justify-center gap-2 bg-warn/15 px-4 py-2 text-xs font-medium text-warn backdrop-blur">

@@ -44,13 +44,20 @@ const PREF_LABEL: Record<Preference, string> = {
 export interface AuthDialogProps {
   /** What the user was doing — "Sign in to unlock this post". */
   context?: string;
+  /** Invite links land on account creation, not on the sign-in tab. */
+  initialMode?: 'signin' | 'signup';
   onSignedIn: (user: AccountUser) => void;
   /** A quiet way out ("not now") — omit to force the sign-in. */
   onDismiss?: () => void;
 }
 
-export default function AuthDialog({ context, onSignedIn, onDismiss }: AuthDialogProps) {
-  const [mode, setMode] = useState<'signin' | 'signup'>('signin');
+export default function AuthDialog({
+  context,
+  initialMode = 'signin',
+  onSignedIn,
+  onDismiss,
+}: AuthDialogProps) {
+  const [mode, setMode] = useState<'signin' | 'signup'>(initialMode);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   // No invented defaults: age and gender start unanswered so nobody can

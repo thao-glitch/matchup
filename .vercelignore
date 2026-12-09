@@ -1,0 +1,5 @@
+# Files that are local build outputs, not part of the site deployment.
+desktop/
+server/uploads/
+scripts/
+*.log

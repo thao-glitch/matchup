@@ -20,3 +20,6 @@ server/uploads/
 
 # Local deployment credentials (never commit)
 .deploy.env
+
+# Desktop packaging output
+desktop/release/

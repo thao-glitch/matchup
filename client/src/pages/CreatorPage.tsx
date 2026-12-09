@@ -27,11 +27,13 @@ import { mediaSrc } from '../lib/mediaUrl';
 import PostMedia from '../components/PostMedia';
 import Avatar from '../components/Avatar';
 import PaySheet from '../components/PaySheet';
+import InviteSheet from '../components/InviteSheet';
 import {
   ArrowLeftIcon,
   EyeOffIcon,
   HeartIcon,
   LockIcon,
+  ShareIcon,
   SpinnerIcon,
   flagFromCountry,
 } from '../components/icons';
@@ -85,6 +87,7 @@ export default function CreatorPage({
   const [payTarget, setPayTarget] = useState<PayTarget | null>(null);
   const [bookingNote, setBookingNote] = useState('');
   const [bookingBusy, setBookingBusy] = useState(false);
+  const [inviteOpen, setInviteOpen] = useState(false);
 
   const load = () => {
     if (!Number.isFinite(id) || id <= 0) {
@@ -321,6 +324,14 @@ export default function CreatorPage({
           </div>
 
           <div className="flex shrink-0 flex-wrap gap-2">
+            <button
+              type="button"
+              className="btn btn-ghost px-3 py-2 text-xs"
+              onClick={() => setInviteOpen(true)}
+            >
+              <ShareIcon className="h-4 w-4" />
+              Invite
+            </button>
             {!isSelf && !creator.banned && (
               <button
                 type="button"
@@ -509,6 +520,17 @@ export default function CreatorPage({
           onClose={() => setPayTarget(null)}
         />
       )}
+
+      <InviteSheet
+        open={inviteOpen}
+        onClose={() => setInviteOpen(false)}
+        account={account}
+        target={{
+          heading: `@${creator.username}`,
+          label: `@${creator.username} on Matchup`,
+          path: `/creator/${creator.id}`,
+        }}
+      />
 
     </div>
   );

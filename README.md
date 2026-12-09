@@ -55,6 +55,11 @@ the emphasised centre tab.
 tiers (no card, no GitHub) · [ADS.md](ADS.md) — show ads *and* run promotion
 campaigns.
 
+**Installable apps**: [Download the Android APK and desktop installers](https://matchup-mu.vercel.app/download).
+The web app stays the web app; the Android build is a Trusted Web Activity and
+the desktop build is a thin Electron window around the same production URL, so
+both update with every deploy. The packaging code lives in [`desktop/`](desktop/).
+
 ---
 
 ## 1. Project structure

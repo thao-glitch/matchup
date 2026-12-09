@@ -28,14 +28,17 @@ import { Link, navigate } from '../lib/router';
 import { mediaSrc } from '../lib/mediaUrl';
 import PostMedia from '../components/PostMedia';
 import Avatar from '../components/Avatar';
+import InviteSheet from '../components/InviteSheet';
 import {
   AlertIcon,
   CamIcon,
+  DownloadIcon,
   EyeOffIcon,
   HeartIcon,
   LockIcon,
   PlusIcon,
   SettingsIcon,
+  ShareIcon,
   SpinnerIcon,
   WalletIcon,
   flagFromCountry,
@@ -79,6 +82,7 @@ export default function ProfilePage({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ErrState | null>(null);
   const [signingOut, setSigningOut] = useState(false);
+  const [inviteOpen, setInviteOpen] = useState(false);
 
   // Creator subscription offer — the creator decides free, paid or off.
   const [creator, setCreator] = useState<Creator | null>(null);
@@ -718,7 +722,24 @@ export default function ProfilePage({
           />
           <ActionCard to="/settings" icon={SettingsIcon} title="Settings" text="Account and adult content" />
           <ActionCard to="/match" icon={CamIcon} title="Start a 1v1 match" text="Video chat with a stranger" />
+          <ActionCard to="/download" icon={DownloadIcon} title="Get the app" text="Android APK and desktop installers" />
         </div>
+
+        <button
+          type="button"
+          className="card mt-3 flex w-full items-center gap-3 p-4 text-left transition-colors hover:border-accent/40"
+          onClick={() => setInviteOpen(true)}
+        >
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent/15 text-accent">
+            <ShareIcon className="h-5 w-5" />
+          </span>
+          <span className="min-w-0">
+            <span className="block text-sm font-semibold text-ink">Invite friends</span>
+            <span className="mt-0.5 block text-xs text-muted">
+              Share your page or invite someone to join Matchup
+            </span>
+          </span>
+        </button>
 
         <button
           type="button"
@@ -736,6 +757,17 @@ export default function ProfilePage({
           </p>
         )}
       </div>
+
+      <InviteSheet
+        open={inviteOpen}
+        onClose={() => setInviteOpen(false)}
+        account={account}
+        target={{
+          heading: `@${account.username}`,
+          label: `@${account.username} on Matchup`,
+          path: `/creator/${account.id}`,
+        }}
+      />
     </div>
   );
 }

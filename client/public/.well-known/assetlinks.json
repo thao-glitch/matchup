@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.matchup.app",
+      "sha256_cert_fingerprints": [
+        "2D:9F:8D:D4:E9:4A:1D:22:70:48:15:FC:8F:62:A8:12:D1:8A:DF:2B:5C:78:A8:78:B1:9F:52:57:EF:61:4B:69"
+      ]
+    }
+  }
+]
